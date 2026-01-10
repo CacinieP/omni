@@ -1,4 +1,4 @@
-name: Build Omini (macOS)
+name: Build Omini (macOS & Windows)
 
 on:
   push:
@@ -27,23 +27,25 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build macOS Artifacts
+      - name: Build macOS Artifacts (DMG)
         if: matrix.os == 'macos-latest'
         run: npm run build:mac
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Build Windows Artifacts
+      - name: Build Windows Artifacts (NSIS & Portable)
         if: matrix.os == 'windows-latest'
         run: npm run build:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Upload Artifacts
+      - name: Upload Multi-Platform Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: omini-artifacts-${{ matrix.os }}
+          name: omini-installers-${{ matrix.os }}
           path: |
             dist/*.dmg
             dist/*-setup.exe
+            dist/*.exe
             dist/*.zip
+          if-no-files-found: error

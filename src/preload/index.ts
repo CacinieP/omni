@@ -26,13 +26,20 @@ const api = {
   aiTextChat: (messages: any[]) => ipcRenderer.invoke('ai:text-chat', messages),
   windowClose: () => ipcRenderer.send('window:close'),
   windowMinimize: () => ipcRenderer.send('window:minimize'),
-  windowToggleTopmost: () => ipcRenderer.send('window:toggle-topmost'),
+  windowToggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
+  windowToggleTopmost: () => ipcRenderer.invoke('window:toggle-topmost'),
   windowIsTopmost: () => ipcRenderer.invoke('window:is-topmost'),
   clipUrl: (url: string) => ipcRenderer.invoke('media:clip-url', url),
   tagsGet: () => ipcRenderer.invoke('tags:get'),
   tagsUpdate: (mapping: any) => ipcRenderer.invoke('tags:update', mapping),
   appGetRoot: () => ipcRenderer.invoke('app:get-root'),
-  appPickRoot: () => ipcRenderer.invoke('app:pick-root')
+  appPickRoot: () => ipcRenderer.invoke('app:pick-root'),
+  exportPptx: (params: { content: string; path: string; useAi: boolean }) =>
+    ipcRenderer.invoke('export:pptx', params),
+  exportDocx: (params: { content: string; path: string }) =>
+    ipcRenderer.invoke('export:docx', params),
+  exportFile: (path: string) => ipcRenderer.invoke('fs:export-file', path),
+  aiSummarize: (text: string) => ipcRenderer.invoke('ai:summarize', text)
 }
 
 if (process.contextIsolated) {

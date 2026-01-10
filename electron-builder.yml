@@ -1,5 +1,5 @@
-appId: com.electron.app
-productName: omini-electron
+appId: com.omni.app
+productName: Omni
 directories:
   buildResources: build
 files:
@@ -12,7 +12,7 @@ files:
 asarUnpack:
   - resources/**
 win:
-  executableName: omini-electron
+  executableName: omni-electron
   forceCodeSigning: false
   target:
     - nsis

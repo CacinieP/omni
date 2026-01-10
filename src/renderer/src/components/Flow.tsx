@@ -20,7 +20,11 @@ import {
   ImageIcon,
   Edit,
   PanelLeft,
-  PanelRight
+  PanelRight,
+  Camera,
+
+  Box,
+  Square
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 
@@ -29,11 +33,12 @@ function Flow(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [timer, setTimer] = useState(25 * 60)
   const [isTimerRunning, setIsTimerRunning] = useState(false)
-  const [timerSetup, setTimerSetup] = useState({ show: false, task: 'Focus Task', duration: 25 })
+  const [timerSetup, setTimerSetup] = useState({ show: false, task: 'Focus Task', tags: '', duration: 25 })
   const [startTime, setStartTime] = useState<number | null>(null)
-  const [reviewMode, setReviewMode] = useState<{ show: boolean; task: string; duration: number }>({
+  const [reviewMode, setReviewMode] = useState<{ show: boolean; task: string; tags: string; duration: number }>({
     show: false,
     task: '',
+    tags: '',
     duration: 0
   })
   const [habitNotes, setHabitNotes] = useState('')
@@ -53,9 +58,15 @@ function Flow(): React.JSX.Element {
     text: { url: '', apiKey: '', modelName: '' },
     asr: { localModelPath: '' }
   })
-  const [activeTab, setActiveTab] = useState<'pomodoro' | 'ai' | 'storage'>('pomodoro')
+  const [activeTab, setActiveTab] = useState<'pomodoro' | 'ai' | 'storage' | 'lens'>('pomodoro')
+  const [lensAudioSource, setLensAudioSource] = useState<'mic' | 'system' | 'mixed' | 'none'>(
+    () => (localStorage.getItem('omni-lens-audio') as any) || 'mic'
+  )
   const [appRoot, setAppRoot] = useState('')
-  const [isDarkMode, setIsDarkMode] = useState(true)
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    const saved = localStorage.getItem('omni-theme')
+    return saved ? saved === 'dark' : true
+  })
   const [isTopmost, setIsTopmost] = useState(false)
   const [searchResults, setSearchResults] = useState<
     { name: string; path: string; type: 'note' | 'video' | 'image' }[]
@@ -78,6 +89,7 @@ function Flow(): React.JSX.Element {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode)
+    localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
 
   const [allFiles, setAllFiles] = useState<
@@ -152,9 +164,10 @@ function Flow(): React.JSX.Element {
       const endTime = Date.now()
       const duration = Math.round((endTime - startTime) / 60000)
       const currentTask = timerSetup.task
-      await logFocusSession(startTime, endTime, currentTask)
+      const currentTags = timerSetup.tags
+      await logFocusSession(startTime, endTime, currentTask, currentTags)
       await loadHistory()
-      setReviewMode({ show: true, task: currentTask, duration })
+      setReviewMode({ show: true, task: currentTask, tags: currentTags, duration })
       setStartTime(null)
     }
   }
@@ -171,11 +184,23 @@ function Flow(): React.JSX.Element {
           parsed.push(currentDay)
         } else if (line.startsWith('| ') && !line.includes('| Start |')) {
           const parts = line.split('|').map((p) => p.trim())
-          if (parts.length >= 6) {
+          if (parts.length >= 7) {
+            // New format with Tags
             currentDay?.sessions.push({
               start: parts[1],
               end: parts[2],
               task: parts[3],
+              tags: parts[4],
+              duration: parts[5],
+              review: parts[6]
+            })
+          } else if (parts.length >= 6) {
+            // Old format without Tags
+            currentDay?.sessions.push({
+              start: parts[1],
+              end: parts[2],
+              task: parts[3],
+              tags: '',
               duration: parts[4],
               review: parts[5]
             })
@@ -215,7 +240,7 @@ function Flow(): React.JSX.Element {
 
   // No redundant effect needed if submitReview/finishSession handle it
 
-  const logFocusSession = async (start: number, end: number, task: string, review?: string) => {
+  const logFocusSession = async (start: number, end: number, task: string, tags: string, review?: string) => {
     const startDate = new Date(start)
     const endDate = new Date(end)
     const formatClock = (d: Date) =>
@@ -232,10 +257,10 @@ function Flow(): React.JSX.Element {
     } catch {
       content = '# Pomodoro Logs\n'
     }
-    const newEntry = `| ${startTimeStr} | ${endTimeStr} | ${task} | ${duration}m | ${review || '-'} |`
+    const newEntry = `| ${startTimeStr} | ${endTimeStr} | ${task} | ${tags} | ${duration}m | ${review || '-'} |`
     const dayHeader = `## ${day}`
     if (!content.includes(dayHeader)) {
-      content += `\n${dayHeader}\n| Start | End | Event | Duration | Habit Review |\n| :--- | :--- | :--- | :--- | :--- |\n${newEntry}\n`
+      content += `\n${dayHeader}\n| Start | End | Event | Tags | Duration | Habit Review |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n${newEntry}\n`
     } else {
       const lines = content.split('\n')
       const dayLineIndex = lines.findIndex((l) => l.startsWith(dayHeader))
@@ -258,9 +283,28 @@ function Flow(): React.JSX.Element {
       const content = await window.api.readFile(logPath)
       const lines = content.split('\n')
       for (let i = lines.length - 1; i >= 0; i--) {
-        if (lines[i].includes(`| ${reviewMode.task} | ${reviewMode.duration}m | - |`)) {
-          lines[i] = lines[i].replace(' | - |', ` | ${habitNotes || 'Completed'} |`)
-          break
+        // Match approximate line content to find the entry to update
+        if (lines[i].includes(`| ${reviewMode.task} |`) && lines[i].includes(`| ${reviewMode.duration}m |`)) {
+          // We need to robustly replace the line. 
+          // Construct the expected new line
+          // Wait, we don't have start/end time here easily unless we stored it in reviewMode or passed it.
+          // But we can just replace the review part and tags part if we are careful.
+          // Let's simpler: Reconstruct the line based on parts.
+          const parts = lines[i].split('|')
+          if (parts.length >= 7) {
+            // Update Tags (index 4) and Review (index 6)
+            parts[4] = ` ${reviewMode.tags} `
+            parts[6] = ` ${habitNotes || 'Completed'} `
+            lines[i] = parts.join('|')
+            break
+          } else if (parts.length >= 6) {
+            // Old format upgrade? Or just fail safe.
+            // let's try to upgrade it to new format if possible, but might be messy.
+            // Just update review for now if old format.
+            parts[5] = ` ${habitNotes || 'Completed'} `
+            lines[i] = parts.join('|')
+            break
+          }
         }
       }
       await window.api.writeFile(logPath, lines.join('\n'))
@@ -268,7 +312,7 @@ function Flow(): React.JSX.Element {
     } catch (e) {
       console.error('Failed to update review', e)
     }
-    setReviewMode({ show: false, task: '', duration: 0 })
+    setReviewMode({ show: false, task: '', tags: '', duration: 0 })
     setHabitNotes('')
   }
 
@@ -290,9 +334,9 @@ function Flow(): React.JSX.Element {
     return `${m}:${s.toString().padStart(2, '0')}`
   }
 
-  const toggleTopmost = () => {
-    window.api.windowToggleTopmost()
-    setIsTopmost(!isTopmost)
+  const toggleTopmost = async () => {
+    const newState = await window.api.windowToggleTopmost()
+    setIsTopmost(newState)
   }
 
   const openEditor = () => window.api.openEditor()
@@ -354,7 +398,7 @@ function Flow(): React.JSX.Element {
                 <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80">
                   Navigator
                 </span>
-                <div className="text-[10px] text-muted-foreground font-bold">Omini Core</div>
+                <div className="text-[10px] text-muted-foreground font-bold">Omni Core</div>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -412,9 +456,17 @@ function Flow(): React.JSX.Element {
               onClick={openVault}
               className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-all active:scale-[0.98]"
             >
-              <Film className="w-4 h-4" />
+              <Box className="w-4 h-4" />
               <span className="text-sm font-bold uppercase tracking-wider">Open Vault</span>
             </button>
+            <button
+              onClick={() => window.api.openLens()}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-all active:scale-[0.98]"
+            >
+              <Camera className="w-4 h-4" />
+              <span className="text-sm font-bold uppercase tracking-wider">Open Lens</span>
+            </button>
+
 
             <div className="h-px bg-border/20 my-4 mx-2" />
 
@@ -453,7 +505,7 @@ function Flow(): React.JSX.Element {
                 <div className="absolute inset-0 w-2 h-2 rounded-full bg-primary animate-ping opacity-20" />
               </div>
               <span className="text-[9px] font-black uppercase tracking-[0.5em] text-muted-foreground/60 select-none">
-                Omini Core Hub
+                Omni Core Hub
               </span>
             </div>
 
@@ -470,6 +522,13 @@ function Flow(): React.JSX.Element {
                   {isTopmost ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                 </button>
                 <button
+                  onClick={() => window.api.windowToggleMaximize()}
+                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-muted transition-all shadow-sm"
+                  title="Maximize"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+                <button
                   onClick={() => window.api.windowMinimize()}
                   className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-muted transition-all shadow-sm"
                   title="Minimize"
@@ -479,7 +538,7 @@ function Flow(): React.JSX.Element {
                 <button
                   onClick={() => window.api.windowClose()}
                   className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
-                  title="Close Omini"
+                  title="Close Omni"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -507,7 +566,7 @@ function Flow(): React.JSX.Element {
             <input
               autoFocus
               className="flex-1 bg-transparent border-none outline-none text-2xl font-light tracking-tighter placeholder-muted-foreground/20 transition-all focus:placeholder-transparent no-drag"
-              placeholder="Command Omini..."
+              placeholder="Command Omni..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -694,6 +753,18 @@ function Flow(): React.JSX.Element {
                   >
                     Storage
                   </button>
+                  <button
+                    onClick={() => setActiveTab('lens')}
+                    className={cn(
+                      'text-xs font-bold uppercase tracking-wider pb-2 transition-all',
+                      activeTab === 'lens'
+                        ? 'text-primary border-b-2 border-primary'
+                        : 'text-muted-foreground'
+                    )}
+                    title="Lens Recording Settings"
+                  >
+                    Lens
+                  </button>
                 </div>
                 {activeTab === 'pomodoro' ? (
                   <div className="grid grid-cols-2 gap-8 animate-in fade-in">
@@ -747,6 +818,36 @@ function Flow(): React.JSX.Element {
                       >
                         Change Location
                       </button>
+                    </div>
+                  </div>
+                ) : activeTab === 'lens' ? (
+                  <div className="space-y-6 animate-in fade-in">
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Screen Recording Audio Source
+                      </label>
+                      <div className="grid grid-cols-4 gap-2">
+                        {['mic', 'system', 'mixed', 'none'].map((mode) => (
+                          <button
+                            key={mode}
+                            onClick={() => {
+                              setLensAudioSource(mode as any)
+                              localStorage.setItem('omni-lens-audio', mode)
+                            }}
+                            className={cn(
+                              'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all',
+                              lensAudioSource === mode
+                                ? 'bg-primary text-primary-foreground border-primary'
+                                : 'bg-muted/30 border-border/50 hover:border-primary/50 text-muted-foreground'
+                            )}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        Select which audio source should be captured during Lens screen recordings.
+                      </p>
                     </div>
                   </div>
                 ) : (
@@ -850,7 +951,7 @@ function Flow(): React.JSX.Element {
                   />
                   <div className="flex justify-end gap-2">
                     <button
-                      onClick={() => setReviewMode({ show: false, task: '', duration: 0 })}
+                      onClick={() => setReviewMode({ show: false, task: '', tags: '', duration: 0 })}
                       className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
                       title="Discard Reflection"
                     >

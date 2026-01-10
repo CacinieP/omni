@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import {
   FileText,
   Save,
   Plus,
+  FilePlus,
   PenTool,
   Trash2,
   Edit2,
@@ -22,14 +23,25 @@ import {
   Loader2,
   Search,
   PanelLeft,
-  PanelRight
+  PanelRight,
+  Presentation,
+  FileType,
+  Square
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
+import TurndownService from 'turndown'
+import { marked } from 'marked'
 
 function Editor(): React.JSX.Element {
+  useEffect(() => {
+    const saved = localStorage.getItem('omni-theme')
+    const isDark = saved ? saved === 'dark' : true
+    document.documentElement.classList.toggle('dark', isDark)
+  }, [])
+
   // State for Files
   const [files, setFiles] = useState<{ name: string; path: string; type: 'note' | 'video' }[]>([])
   const [activeFile, setActiveFile] = useState<{
@@ -55,6 +67,11 @@ function Editor(): React.JSX.Element {
   const [videoNoteContent, setVideoNoteContent] = useState('')
   const [isTopmost, setIsTopmost] = useState(false)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  // Export State
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const [useAiOptimization, setUseAiOptimization] = useState(true)
+  const [isExporting, setIsExporting] = useState(false)
+  const [, forceUpdate] = useState(0)
 
   // Editor setup
   const editor = useEditor({
@@ -73,9 +90,9 @@ function Editor(): React.JSX.Element {
     setIsTopmost(top)
   }
 
-  const toggleTopmost = () => {
-    window.api.windowToggleTopmost()
-    setIsTopmost(!isTopmost)
+  const toggleTopmost = async () => {
+    const newState = await window.api.windowToggleTopmost()
+    setIsTopmost(newState)
   }
 
   const loadTags = async () => {
@@ -170,19 +187,33 @@ function Editor(): React.JSX.Element {
     }
   }
 
-  const saveNote = async () => {
+  const saveNote = useCallback(async () => {
     if (activeFile && activeFile.type === 'note' && editor) {
       const content = editor.getHTML() // Use getHTML if structured, or getText if raw markdown
       await window.api.writeFile(activeFile.path, content)
     }
-  }
+  }, [activeFile, editor])
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault()
+        saveNote()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [saveNote])
 
   const createNote = async () => {
     const name = `Untitled-${Date.now()}.md`
-    const path = `Notes/${name}`
-    await window.api.writeFile(path, '# New Note\n')
+    const relPath = `Notes/${name}`
+    await window.api.writeFile(relPath, '# New Note\n')
     await loadFiles()
-    openFile({ path, type: 'note' })
+
+    const notes = await window.api.getFiles('Notes')
+    const file = notes.find((f) => f.name === name)
+    if (file) openFile({ ...file, type: 'note' })
   }
 
   const clipUrl = async () => {
@@ -190,14 +221,19 @@ function Editor(): React.JSX.Element {
     setClipModal((prev) => ({ ...prev, loading: true }))
     try {
       const data = await window.api.clipUrl(clipModal.url)
-      const name = `${data.title.replace(/[:\\/*?"<>|]/g, '').substring(0, 50)}-${Date.now()}.md`
-      const path = `Notes/${name}`
+      const sanitizedTitle = data.title.replace(/[:\\/*?"<>|]/g, '').substring(0, 50)
+      const name = `${sanitizedTitle}-${Date.now()}.md`
+      const relPath = `Notes/${name}`
       const finalContent = `# ${data.title}\n\n[Source](${data.url})\n\n---\n\n${data.content}`
 
-      await window.api.writeFile(path, finalContent)
+      await window.api.writeFile(relPath, finalContent)
       await loadFiles()
+
+      const notes = await window.api.getFiles('Notes')
+      const file = notes.find((f) => f.name === name)
+
       setClipModal({ show: false, url: '', loading: false })
-      openFile({ path, type: 'note' })
+      if (file) openFile({ ...file, type: 'note' })
     } catch (e: any) {
       console.error(e)
       alert(`Clipping failed: ${e.message}`)
@@ -281,8 +317,47 @@ function Editor(): React.JSX.Element {
         console.error(e)
       }
       setRenaming(null)
+      setRenaming(null)
     }
   }
+
+  const handleExport = async (format: 'pptx' | 'docx') => {
+    if (!activeFile || activeFile.type !== 'note' || !editor) return
+    setIsExporting(true)
+    setExportMenuOpen(false)
+
+    try {
+      const html = editor.getHTML()
+      let textToSend = html
+
+      let result
+      if (format === 'pptx') {
+        result = await window.api.exportPptx({
+          content: textToSend,
+          path: activeFile.path,
+          useAi: useAiOptimization
+        })
+      } else {
+        result = await window.api.exportDocx({
+          content: textToSend,
+          path: activeFile.path
+        })
+      }
+
+      if (result.success) {
+        alert(`Export Successful!\nSaved to: ${result.path}`)
+      } else {
+        alert(`Export Failed: ${result.error}`)
+      }
+    } catch (e) {
+      console.error(e)
+      alert('Export failed unexpectedly')
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
+
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -359,13 +434,13 @@ function Editor(): React.JSX.Element {
               <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80">
                 Navigator
               </span>
-              <div className="text-[10px] text-muted-foreground font-bold">Omini Assets</div>
+              <div className="text-[10px] text-muted-foreground font-bold">Omni Assets</div>
             </div>
           </div>
           <div className="flex items-center gap-2 no-drag">
             <button
               onClick={() => window.api.showItemInFolder('')}
-              className="p-2.5 bg-muted/50 hover:bg-primary hover:text-white text-muted-foreground rounded-xl transition-all active:scale-95"
+              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
               title="Open Root Folder"
             >
               <FolderOpen className="w-5 h-5" />
@@ -378,11 +453,18 @@ function Editor(): React.JSX.Element {
               <Upload className="w-5 h-5" />
             </button>
             <button
-              onClick={createNote}
-              className="p-2.5 bg-primary/10 hover:bg-primary hover:text-primary-foreground rounded-xl text-primary transition-all active:scale-95"
-              title="New Fusion Note"
+              onClick={() => setClipModal({ ...clipModal, show: true })}
+              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
+              title="New Asset"
             >
-              <Plus className="w-5 h-5" />
+              <FilePlus className="w-5 h-5" />
+            </button>
+            <button
+              onClick={() => setClipModal({ ...clipModal, show: true })}
+              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
+              title="Intelligence Capture"
+            >
+              <Globe className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -499,19 +581,7 @@ function Editor(): React.JSX.Element {
           ))}
         </div>
 
-        <div className="p-4 border-t border-border/30 no-drag">
-          <div className="bg-card/50 p-4 rounded-3xl border border-border/50 flex items-center gap-4 group cursor-pointer hover:border-primary/50 transition-all shadow-sm">
-            <div className="w-10 h-10 rounded-2xl bg-primary/20 flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
-              <PenTool className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                User Session
-              </div>
-              <div className="text-xs font-bold">Omini Master</div>
-            </div>
-          </div>
-        </div>
+
       </div>
 
       {/* Main Stage */}
@@ -599,6 +669,47 @@ function Editor(): React.JSX.Element {
                     <Save className="w-4 h-4" /> Publish
                   </button>
 
+                  {/* Export Menu */}
+                  <div className="relative inline-block text-left mr-4 no-drag">
+                    <button
+                      onClick={() => setExportMenuOpen(!exportMenuOpen)}
+                      className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"
+                    >
+                      <Presentation className="w-4 h-4" /> Export
+                    </button>
+                    {exportMenuOpen && (
+                      <div className="absolute right-0 mt-2 w-56 origin-top-right rounded-2xl bg-card border border-border/50 shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95">
+                        <div className="px-3 py-2 border-b border-border/30 mb-1">
+                          <label className="flex items-center gap-2 cursor-pointer group">
+                            <input
+                              type="checkbox"
+                              checked={useAiOptimization}
+                              onChange={e => setUseAiOptimization(e.target.checked)}
+                              className="rounded border-primary/50 text-primary focus:ring-primary/20 bg-muted/30"
+                            />
+                            <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground group-hover:text-primary transition-colors">
+                              AI-Optimize Content
+                            </span>
+                          </label>
+                        </div>
+                        <button
+                          disabled={isExporting}
+                          onClick={() => handleExport('pptx')}
+                          className="w-full text-left px-3 py-2 text-xs font-bold rounded-xl hover:bg-primary/10 hover:text-primary flex items-center gap-2 transition-colors disabled:opacity-50"
+                        >
+                          <Presentation className="w-4 h-4" /> To PowerPoint
+                        </button>
+                        <button
+                          disabled={isExporting}
+                          onClick={() => handleExport('docx')}
+                          className="w-full text-left px-3 py-2 text-xs font-bold rounded-xl hover:bg-primary/10 hover:text-primary flex items-center gap-2 transition-colors disabled:opacity-50"
+                        >
+                          <FileType className="w-4 h-4" /> To Word Doc
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="w-px h-8 bg-border/20 mx-2" />
 
                   <div className="flex items-center gap-1.5 ml-2">
@@ -620,6 +731,13 @@ function Editor(): React.JSX.Element {
                       title={isTopmost ? 'Unpin Editor' : 'Pin to Top'}
                     >
                       {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                    </button>
+                    <button
+                      onClick={() => window.api.windowToggleMaximize()}
+                      className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
+                      title="Maximize"
+                    >
+                      <Square className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => window.api.windowMinimize()}
@@ -650,7 +768,23 @@ function Editor(): React.JSX.Element {
                 </div>
               ) : (
                 <div className="flex-1 h-full animate-in zoom-in-95 duration-500 no-drag">
-                  <MindMap markdown={editor?.getText() || ''} />
+                  <MindMap
+                    markdown={
+                      editor
+                        ? new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' }).turndown(
+                          editor.getHTML()
+                        )
+                        : ''
+                    }
+                    onMarkdownChange={async (newMd) => {
+                      const newHtml = await marked.parse(newMd)
+                      editor?.commands.setContent(newHtml as string)
+                      forceUpdate((n) => n + 1)
+                      if (activeFile?.path) {
+                        window.api.writeFile(activeFile.path, newHtml as string) // Optional auto-save or wait for standard save
+                      }
+                    }}
+                  />
                 </div>
               )}
             </>
@@ -668,6 +802,13 @@ function Editor(): React.JSX.Element {
                 title={isTopmost ? 'Unpin Editor' : 'Pin to Top'}
               >
                 {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => window.api.windowToggleMaximize()}
+                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
+                title="Maximize"
+              >
+                <Square className="w-4 h-4" />
               </button>
               <button
                 onClick={() => window.api.windowMinimize()}
@@ -705,20 +846,47 @@ function Editor(): React.JSX.Element {
           <div className="bg-card border border-border/50 rounded-[2.5rem] shadow-2xl p-10 w-full max-w-xl animate-in zoom-in-95 duration-300">
             <div className="flex items-center gap-4 mb-8">
               <div className="w-12 h-12 bg-primary/20 rounded-2xl flex items-center justify-center text-primary">
-                <Globe className="w-6 h-6" />
+                <FilePlus className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-2xl font-bold tracking-tight">Intelligence Capture</h2>
+                <h2 className="text-2xl font-bold tracking-tight">Create New Asset</h2>
                 <p className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground mt-0.5">
-                  Clip any URL to workspace
+                  Initialize a blank note or capture intelligence
                 </p>
               </div>
             </div>
 
             <div className="space-y-6">
+              <button
+                onClick={() => {
+                  createNote()
+                  setClipModal({ show: false, url: '', loading: false })
+                }}
+                className="w-full flex items-center justify-between p-5 bg-muted/30 border border-border/50 rounded-2xl hover:bg-primary/5 hover:border-primary/30 transition-all group"
+              >
+                <div className="flex items-center gap-4">
+                  <div className="w-10 h-10 rounded-xl bg-background border border-border/50 flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-sm font-bold">New Blank Note</div>
+                    <p className="text-[10px] text-muted-foreground uppercase font-medium">Create an empty markdown file</p>
+                  </div>
+                </div>
+                <div className="w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground group-hover:text-primary transition-colors">
+                  <Plus className="w-4 h-4" />
+                </div>
+              </button>
+
+              <div className="relative py-2 flex items-center">
+                <div className="flex-grow border-t border-border/20"></div>
+                <span className="flex-shrink mx-4 text-[9px] font-black uppercase text-muted-foreground/50 tracking-widest">or clip from web</span>
+                <div className="flex-grow border-t border-border/20"></div>
+              </div>
+
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">
-                  Target URL
+                  Intelligence Source (URL)
                 </label>
                 <input
                   autoFocus

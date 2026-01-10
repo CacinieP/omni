@@ -1,4 +1,4 @@
-# omini-electron
+# omni-electron
 
 An Electron application with React and TypeScript
 

@@ -1,11 +1,16 @@
-import { Handle, Position, useReactFlow } from '@xyflow/react'
+import { Handle, Position } from '@xyflow/react'
 import { useState, useCallback } from 'react'
 
-function TextNode({ id, data }: { id: string; data: { label: string; preview?: string } }) {
-  const { setNodes } = useReactFlow()
+interface TextNodeData {
+  label: string
+  preview?: string
+  onAddChild?: (id: string) => void
+  onRename?: (id: string, newLabel: string) => void
+}
+
+function TextNode({ id, data }: { id: string; data: TextNodeData }) {
   const [isEditing, setIsEditing] = useState(false)
   const [text, setText] = useState(data.label)
-
   const [isHovered, setIsHovered] = useState(false)
 
   const onLabelChange = useCallback((evt) => {
@@ -14,15 +19,10 @@ function TextNode({ id, data }: { id: string; data: { label: string; preview?: s
 
   const onBlur = useCallback(() => {
     setIsEditing(false)
-    setNodes((nds) =>
-      nds.map((node) => {
-        if (node.id === id) {
-          node.data = { ...node.data, label: text }
-        }
-        return node
-      })
-    )
-  }, [id, text, setNodes])
+    if (data.onRename && text !== data.label) {
+      data.onRename(id, text)
+    }
+  }, [id, text, data])
 
   const onKeyDown = (evt) => {
     if (evt.key === 'Enter') {
@@ -68,6 +68,21 @@ function TextNode({ id, data }: { id: string; data: { label: string; preview?: s
           </div>
         )}
       </div>
+
+      {/* Add Child Button */}
+      {isHovered && !isEditing && (
+        <button
+          className="absolute -right-3 top-1/2 -translate-y-1/2 bg-blue-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:scale-110 z-50 pointer-events-auto"
+          onClick={(e) => {
+            e.stopPropagation()
+            data.onAddChild?.(id)
+          }}
+          title="Add Child Node"
+        >
+          +
+        </button>
+      )}
+
       <Handle
         type="source"
         position={Position.Bottom}

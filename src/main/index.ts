@@ -19,6 +19,12 @@ import icon from '../../resources/icon.png?asset'
 import fs from 'node:fs/promises'
 // import { chromium } from 'playwright' // Removed
 import TurndownService from 'turndown'
+import { JSDOM } from 'jsdom'
+import { Readability } from '@mozilla/readability'
+
+
+
+import { ExportService } from './services/ExportService'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -30,7 +36,7 @@ const HOME_DIR = app.getPath('home')
 const USER_DATA = app.getPath('userData')
 const CONFIG_PATH = join(USER_DATA, 'AppConfig.json')
 
-let OMINI_ROOT = join(HOME_DIR, 'Desktop', 'Omini', 'MyDigitalLife')
+let OMNI_ROOT = join(HOME_DIR, 'Desktop', 'Omni', 'MyDigitalLife')
 
 // Load Config
 try {
@@ -39,15 +45,15 @@ try {
   if (fsSync.existsSync(CONFIG_PATH)) {
     const config = JSON.parse(fsSync.readFileSync(CONFIG_PATH, 'utf-8'))
     if (config.rootPath) {
-      OMINI_ROOT = config.rootPath
+      OMNI_ROOT = config.rootPath
     }
   }
 } catch (e) {
   console.error('Failed to load AppConfig', e)
 }
 
-// Helper to update derived paths (though they should be getters if OMINI_ROOT changes)
-// However, since we restart or just use OMINI_ROOT directly in join(), getters are better.
+// Helper to update derived paths (though they should be getters if OMNI_ROOT changes)
+// However, since we restart or just use OMNI_ROOT directly in join(), getters are better.
 // Refactoring usages to dynamic joins or getters.
 
 let tagsCache: Record<string, string[]> | null = null
@@ -56,35 +62,66 @@ let tagsSaveTimeout: NodeJS.Timeout | null = null
 const loadTagsCache = async () => {
   if (tagsCache) return
   try {
-    const data = await fs.readFile(join(OMINI_ROOT, 'Tags.json'), 'utf-8')
+    const data = await fs.readFile(join(OMNI_ROOT, 'Tags.json'), 'utf-8')
     tagsCache = JSON.parse(data)
   } catch {
     tagsCache = {}
   }
 }
 
+// Ensure resources are marked as assets
+
+
 const scheduleTagsSave = () => {
   if (tagsSaveTimeout) clearTimeout(tagsSaveTimeout)
   tagsSaveTimeout = setTimeout(async () => {
     if (!tagsCache) return
     try {
-      await fs.writeFile(join(OMINI_ROOT, 'Tags.json'), JSON.stringify(tagsCache, null, 2))
+      await fs.writeFile(join(OMNI_ROOT, 'Tags.json'), JSON.stringify(tagsCache, null, 2))
     } catch (e) {
       console.error('Failed to save tags', e)
     }
   }, 2000)
 }
 
-const getLibraryPath = () => join(OMINI_ROOT, 'Library')
-const getNotesPath = () => join(OMINI_ROOT, 'Notes')
+const getLibraryPath = () => join(OMNI_ROOT, 'Library')
+const getNotesPath = () => join(OMNI_ROOT, 'Notes')
 
 function validatePath(targetPath: string): string {
-  const fullPath = join(OMINI_ROOT, targetPath)
-  const rel = relative(OMINI_ROOT, fullPath)
+  const fullPath = join(OMNI_ROOT, targetPath)
+  const rel = relative(OMNI_ROOT, fullPath)
   if (rel.startsWith('..') || isAbsolute(rel)) {
     throw new Error('Access Denied: Path traversal detected')
   }
   return fullPath
+}
+
+function createSplashWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 600,
+    height: 400,
+    show: false,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true
+    }
+  })
+
+  const url =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}#/splash`
+      : `file://${join(__dirname, '../renderer/index.html')}#/splash`
+
+  win.loadURL(url)
+  win.on('ready-to-show', () => win.show())
+  return win
 }
 
 function createFlowWindow(): BrowserWindow {
@@ -97,7 +134,7 @@ function createFlowWindow(): BrowserWindow {
     resizable: true,
     skipTaskbar: true,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -106,7 +143,7 @@ function createFlowWindow(): BrowserWindow {
     }
   })
 
-  // win.on('blur', () => win.hide()) // Optional: Hide on blur
+  win.on('ready-to-show', () => win.show())
 
   const url =
     is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -119,6 +156,8 @@ function createFlowWindow(): BrowserWindow {
 
 function createEditorWindow(): BrowserWindow {
   if (editorWindow && !editorWindow.isDestroyed()) {
+    if (editorWindow.isMinimized()) editorWindow.restore()
+    editorWindow.show()
     editorWindow.focus()
     return editorWindow
   }
@@ -130,7 +169,7 @@ function createEditorWindow(): BrowserWindow {
     frame: false,
     transparent: true,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -153,6 +192,8 @@ function createEditorWindow(): BrowserWindow {
 
 function createVaultWindow(): BrowserWindow {
   if (vaultWindow && !vaultWindow.isDestroyed()) {
+    if (vaultWindow.isMinimized()) vaultWindow.restore()
+    vaultWindow.show()
     vaultWindow.focus()
     return vaultWindow
   }
@@ -161,10 +202,11 @@ function createVaultWindow(): BrowserWindow {
     width: 1000,
     height: 700,
     show: false,
+    frame: false,
+    transparent: true,
+    resizable: true,
     autoHideMenuBar: true,
-    titleBarStyle: 'hiddenInset',
-    backgroundColor: '#000000',
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -187,6 +229,8 @@ function createVaultWindow(): BrowserWindow {
 
 function createLensWindow(): BrowserWindow {
   if (lensWindow && !lensWindow.isDestroyed()) {
+    if (lensWindow.isMinimized()) lensWindow.restore()
+    lensWindow.show()
     lensWindow.focus()
     return lensWindow
   }
@@ -199,7 +243,7 @@ function createLensWindow(): BrowserWindow {
     transparent: true,
     alwaysOnTop: true,
     resizable: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -224,6 +268,7 @@ function toggleFlowWindow(): void {
     if (flowWindow.isVisible()) {
       flowWindow.hide()
     } else {
+      if (flowWindow.isMinimized()) flowWindow.restore()
       flowWindow.show()
       flowWindow.focus()
     }
@@ -246,7 +291,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.omini.app')
+  electronApp.setAppUserModelId('com.omni.app')
 
   // Register 'atom' protocol for local file access (bypass security for media)
   // Note: In production you'd want more security checks here
@@ -301,7 +346,7 @@ app.whenReady().then(() => {
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])
-  tray.setToolTip('Omini Flow')
+  tray.setToolTip('Omni Flow')
   tray.setContextMenu(contextMenu)
   tray.on('double-click', toggleFlowWindow)
 
@@ -370,8 +415,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('fs:rename-file', async (_, oldPath, newPath) => {
-    const fullOld = join(OMINI_ROOT, oldPath)
-    const fullNew = join(OMINI_ROOT, newPath)
+    const fullOld = join(OMNI_ROOT, oldPath)
+    const fullNew = join(OMNI_ROOT, newPath)
 
     await fs.rename(fullOld, fullNew)
 
@@ -386,7 +431,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('fs:delete-file', async (_, path) => {
-    const fullPath = join(OMINI_ROOT, path)
+    const fullPath = join(OMNI_ROOT, path)
     await fs.unlink(fullPath)
 
     // Clean Tags
@@ -402,7 +447,7 @@ app.whenReady().then(() => {
 
   async function getSettings() {
     try {
-      const data = await fs.readFile(join(OMINI_ROOT, 'Settings.json'), 'utf-8')
+      const data = await fs.readFile(join(OMNI_ROOT, 'Settings.json'), 'utf-8')
       return JSON.parse(data)
     } catch {
       return {
@@ -436,12 +481,12 @@ app.whenReady().then(() => {
     // Daily Summary Check
     if (currentTime === settings.pomodoro.dailyTime && settings.pomodoro.lastDaily !== today) {
       new Notification({
-        title: 'Omini Daily Summary',
+        title: 'Omni Daily Summary',
         body: "It's time to review your focus achievements for today!"
       }).show()
 
       settings.pomodoro.lastDaily = today
-      await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+      await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     }
 
     // Weekly Summary Check
@@ -451,12 +496,12 @@ app.whenReady().then(() => {
       settings.pomodoro.lastWeekly !== today
     ) {
       new Notification({
-        title: 'Omini Weekly Review',
+        title: 'Omni Weekly Review',
         body: "Your week in review is ready. Let's see your progress!"
       }).show()
 
       settings.pomodoro.lastWeekly = today
-      await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+      await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     }
   }
 
@@ -469,7 +514,7 @@ app.whenReady().then(() => {
   ipcMain.handle('pomodoro:update-settings', async (_, newSettings) => {
     const settings = await getSettings()
     settings.pomodoro = { ...settings.pomodoro, ...newSettings }
-    await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
   })
 
@@ -480,7 +525,7 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:update-settings', async (_, newSettings) => {
     const settings = await getSettings()
     settings.ai = { ...settings.ai, ...newSettings }
-    await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
   })
 
@@ -615,11 +660,24 @@ app.whenReady().then(() => {
     BrowserWindow.fromWebContents(event.sender)?.minimize()
   })
 
-  ipcMain.on('window:toggle-topmost', (event) => {
+  ipcMain.handle('window:toggle-topmost', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win) {
       const current = win.isAlwaysOnTop()
       win.setAlwaysOnTop(!current)
+      return !current
+    }
+    return false
+  })
+
+  ipcMain.on('window:toggle-maximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win) {
+      if (win.isMaximized()) {
+        win.unmaximize()
+      } else {
+        win.maximize()
+      }
     }
   })
 
@@ -639,8 +697,23 @@ app.whenReady().then(() => {
     return true
   })
 
-  ipcMain.handle('fs:show-in-folder', (_, path) => {
-    shell.showItemInFolder(path)
+  ipcMain.handle('fs:show-in-folder', async (_, path) => {
+    if (!path) {
+      await shell.openPath(OMNI_ROOT)
+      return
+    }
+    const fullPath = isAbsolute(path) ? path : join(OMNI_ROOT, path)
+    try {
+      const stat = await fs.stat(fullPath)
+      if (stat.isDirectory()) {
+        await shell.openPath(fullPath)
+      } else {
+        shell.showItemInFolder(fullPath)
+      }
+    } catch {
+      // Fallback
+      shell.showItemInFolder(fullPath)
+    }
   })
 
   ipcMain.handle('fs:import-file', async (event, targetDir: 'Library' | 'Notes') => {
@@ -672,57 +745,149 @@ app.whenReady().then(() => {
     try {
       clipWindow = new BrowserWindow({
         show: false,
-        width: 1024,
-        height: 768,
+        width: 1280,
+        height: 800,
         webPreferences: {
-          sandbox: true,
           offscreen: true, // Render in memory
           contextIsolation: true
         }
       })
 
+      // Use a generic robust user agent
+      clipWindow.webContents.setUserAgent(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      )
+
       // Load URL
       await clipWindow.loadURL(url)
 
-      // Extract content via script
-      const data = await clipWindow.webContents.executeJavaScript(`
-        (function() {
-          const main = document.querySelector('article, main, #content, .content, #main') || document.body;
-          if (!main) return { title: document.title, html: '' };
-          
-          // Clone to avoid modifying the page visually (though it's hidden)
-          const clone = main.cloneNode(true);
-          
-          // Remove noise
-          const noise = clone.querySelectorAll('nav, footer, script, style, noscript, iframe, .ads, .sidebar');
-          noise.forEach((el) => el.remove());
+      // Wait a bit for dynamic content (SPA)
+      await new Promise((resolve) => setTimeout(resolve, 2000))
 
-          return {
-            title: document.title,
-            html: clone.innerHTML
-          }
-        })()
-      `)
+      // Get full HTML
+      const rawHtml = await clipWindow.webContents.executeJavaScript(
+        'document.documentElement.outerHTML'
+      )
+
+      // Parse with JSDOM and Readability
+      const doc = new JSDOM(rawHtml, { url })
+      const reader = new Readability(doc.window.document)
+      const article = reader.parse()
+
+      if (!article) {
+        throw new Error('Failed to parse content with Readability')
+      }
 
       const turndown = new TurndownService({
         headingStyle: 'atx',
-        codeBlockStyle: 'fenced'
+        codeBlockStyle: 'fenced',
+        hr: '---',
+        bulletListMarker: '-'
       })
 
-      const markdown = turndown.turndown(data.html)
+      // Clean up common noise
+      turndown.remove(['script', 'style', 'iframe', 'footer', 'nav'])
+
+      const markdown = turndown.turndown(article.content)
 
       return {
-        title: data.title,
+        title: article.title || 'Clipped Article',
         content: markdown,
-        url: url
+        url: url,
+        excerpt: article.excerpt
       }
     } catch (e: any) {
       console.error('Clipping failed:', e)
       throw new Error(`Failed to clip URL: ${e.message}`)
     } finally {
       if (clipWindow) {
-        clipWindow.destroy() // destroy instead of close for cleaner exit
+        clipWindow.destroy()
       }
+    }
+  })
+
+  // --- Export & App Handlers ---
+
+  ipcMain.handle('app:get-root', () => OMNI_ROOT)
+
+  ipcMain.handle('app:pick-root', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (canceled || filePaths.length === 0) return false
+    return filePaths[0]
+  })
+
+  ipcMain.handle('fs:export-file', async (event, sourcePath: string) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+
+    const fullSource = isAbsolute(sourcePath) ? sourcePath : join(OMNI_ROOT, sourcePath)
+
+    // Suggest filename based on source
+    const defaultName = require('path').basename(fullSource)
+
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: defaultName,
+      title: 'Export File'
+    })
+
+    if (canceled || !filePath) return false
+
+    try {
+      await fs.copyFile(fullSource, filePath)
+      return true
+    } catch (e) {
+      console.error('Export Failed:', e)
+      return false
+    }
+  })
+
+  ipcMain.handle('export:pptx', async (_, params: { content: string; path: string; useAi: boolean }) => {
+    try {
+      await ExportService.exportToPptx(params.content, params.path, OMNI_ROOT)
+      return { success: true }
+    } catch (e: any) {
+      console.error('PPTX Export Failed:', e)
+      return { success: false, error: e.message }
+    }
+  })
+
+  ipcMain.handle('export:docx', async (_, params: { content: string; path: string }) => {
+    try {
+      await ExportService.exportToDocx(params.content, params.path, OMNI_ROOT)
+      return { success: true }
+    } catch (e: any) {
+      console.error('DOCX Export Failed:', e)
+      return { success: false, error: e.message }
+    }
+  })
+
+  ipcMain.handle('ai:summarize', async (_, text: string) => {
+    // Placeholder for AI summarization logic
+    // Ideally this would reuse the ai:text-chat logic with a summarization prompt
+    const settings = await getSettings()
+    const config = settings.ai.text
+    if (!config.url || !config.apiKey) return 'AI Not Configured'
+
+    try {
+      const response = await fetch(`${config.url}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`
+        },
+        body: JSON.stringify({
+          model: config.modelName || 'gpt-4o',
+          messages: [{ role: 'user', content: `Summarize this text concisely:\n\n${text}` }]
+        })
+      })
+      const data: any = await response.json()
+      return data.choices?.[0]?.message?.content || 'No summary generated.'
+    } catch (e: any) {
+      return `Summarization Error: ${e.message}`
     }
   })
 
@@ -731,7 +896,13 @@ app.whenReady().then(() => {
   // --- Window Management ---
 
   // Init
-  flowWindow = createFlowWindow()
+  // Init
+  const splash = createSplashWindow()
+
+  setTimeout(() => {
+    if (splash && !splash.isDestroyed()) splash.close()
+    toggleFlowWindow()
+  }, 2000)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) flowWindow = createFlowWindow()

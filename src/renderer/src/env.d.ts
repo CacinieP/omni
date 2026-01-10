@@ -21,7 +21,7 @@ declare global {
       aiAsrTranscribe: (videoPath: string) => Promise<string>
       windowClose: () => void
       windowMinimize: () => void
-      windowToggleTopmost: () => void
+      windowToggleTopmost: () => Promise<boolean>
       windowIsTopmost: () => Promise<boolean>
       clipUrl: (url: string) => Promise<{ title: string; content: string; url: string }>
       tagsGet: () => Promise<Record<string, string[]>>
@@ -30,6 +30,12 @@ declare global {
       importFile: (targetDir: 'Library' | 'Notes') => Promise<boolean>
       appGetRoot: () => Promise<string>
       appPickRoot: () => Promise<string | false>
+      exportPptx: (params: { content: string; path: string; useAi: boolean }) => Promise<{ success: boolean; path?: string; error?: string }>
+      exportDocx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
+      exportFile: (path: string) => Promise<boolean>
+      aiSummarize: (text: string) => Promise<string>
+      aiTextChat: (messages: any[]) => Promise<string>
+      windowToggleMaximize: () => void
     }
     electron: {
       process: {

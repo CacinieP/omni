@@ -54,6 +54,7 @@ export function VideoEditor({
   const [ocrLoading, setOcrLoading] = useState<string | null>(null)
   const [asrLoading, setAsrLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [duration, setDuration] = useState(0)
 
   const videoName = videoPath.split('/').pop()?.split('.')[0] || 'Unknown'
   const assetFolder = `Assets/${videoName}`
@@ -64,7 +65,7 @@ export function VideoEditor({
     editorProps: {
       attributes: {
         class:
-          'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[300px] p-8 text-lg font-light leading-relaxed'
+          'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[300px] p-6 text-lg font-light leading-relaxed'
       }
     }
   })
@@ -352,6 +353,8 @@ export function VideoEditor({
               onError={() => setError('Failed to load video source.')}
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
+              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
             />
           )}
 
@@ -393,6 +396,57 @@ export function VideoEditor({
             </button>
           </div>
         )}
+
+        {/* Video Controls Overlay */}
+        <div className="absolute bottom-0 inset-x-0 h-24 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-end px-6 pb-6 gap-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-30 pointer-events-none">
+          <button
+            onClick={togglePlay}
+            className="w-10 h-10 flex items-center justify-center hover:bg-white/20 rounded-full text-white transition-all pointer-events-auto backdrop-blur-sm"
+          >
+            {isPlaying ? (
+              <span className="w-3 h-3 block border-l-2 border-r-2 border-white" />
+            ) : (
+              <Play className="w-5 h-5 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <div className="flex-1 flex items-center gap-4 pb-2 pointer-events-auto">
+            <span className="text-xs font-mono font-medium text-white/90 w-12 text-right drop-shadow-md">{formatTime(currentTime)}</span>
+            <div className="flex-1 h-1.5 relative flex items-center group/slider bg-white/20 rounded-full cursor-pointer hover:h-2.5 transition-all backdrop-blur-sm">
+              {/* Track Background */}
+              <div className="absolute inset-0 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-primary origin-left shadow-[0_0_10px_rgba(var(--primary),0.5)]"
+                  style={{ transform: `scaleX(${duration ? currentTime / duration : 0})` }}
+                />
+              </div>
+
+              {/* Interactive Slider Input */}
+              <input
+                type="range"
+                min={0}
+                max={duration || 100}
+                step={0.1}
+                value={currentTime}
+                onChange={(e) => {
+                  const time = parseFloat(e.target.value)
+                  setCurrentTime(time)
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = time
+                  }
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+              />
+
+              {/* Scrubber Thumb */}
+              <div
+                className="w-4 h-4 bg-white rounded-full shadow-lg absolute pointer-events-none opacity-0 group-hover/slider:opacity-100 transition-opacity scale-0 group-hover/slider:scale-100"
+                style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%`, transform: 'translateX(-50%)' }}
+              />
+            </div>
+            <span className="text-xs font-mono font-medium text-white/90 w-12 drop-shadow-md">{formatTime(duration)}</span>
+          </div>
+        </div>
       </div>
 
       {/* Note Panel */}
@@ -479,10 +533,10 @@ export function VideoEditor({
         </div>
 
         {/* Intelligent Tools Ribbon */}
-        <div className="px-8 py-4 border-b border-border/20 flex gap-4 items-center overflow-x-auto no-scrollbar">
+        <div className="px-6 py-4 border-b border-border/20 flex gap-2 items-center overflow-x-auto no-scrollbar">
           <button
             onClick={insertTimestamp}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-card border border-border/50 hover:border-primary/50 text-[10px] font-black uppercase tracking-widest text-primary transition-all shadow-sm"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-card border border-border/50 hover:border-primary/50 text-[10px] font-black uppercase tracking-widest text-primary transition-all shadow-sm"
             title="Insert Media Benchmark"
           >
             <Clock className="w-4 h-4" />
@@ -493,7 +547,7 @@ export function VideoEditor({
             onClick={handleTranscribe}
             disabled={asrLoading}
             className={cn(
-              "flex items-center gap-2 px-4 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm",
+              "flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm",
               asrLoading
                 ? "bg-muted cursor-wait opacity-50"
                 : "bg-card hover:border-purple-500/50 text-purple-500 hover:bg-purple-500/10"
@@ -538,7 +592,7 @@ export function VideoEditor({
 
           <button
             onClick={takeScreenshot}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
             title="Capture Evidence"
           >
             <ImageIcon className="w-4 h-4" />
@@ -572,44 +626,45 @@ export function VideoEditor({
 
         {/* Evidence Drawer */}
         {snapshots.length > 0 && (
-          <div className="border-t border-border/30 bg-muted/30 p-6 shrink-0 h-48 overflow-hidden">
-            <div className="flex items-center justify-between mb-4">
+          <div className="border-t border-border/30 bg-muted/30 p-4 shrink-0 h-36 overflow-hidden transition-all">
+            <div className="flex items-center justify-between mb-3">
               <span className="text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground flex items-center gap-2">
                 <Sparkles className="w-3 h-3 text-primary" /> Visual Assets
               </span>
+              <span className="text-[10px] font-mono text-muted-foreground opacity-50">{snapshots.length} items</span>
             </div>
-            <div className="flex gap-4 overflow-x-auto h-full pb-8 no-scrollbar">
+            <div className="flex gap-3 overflow-x-auto h-full pb-4 no-scrollbar items-start">
               {snapshots.map((snap) => (
                 <div
                   key={snap}
-                  className="h-24 aspect-video bg-card rounded-2xl border border-border/50 overflow-hidden relative group shrink-0 shadow-lg hover:border-primary/50 transition-all"
+                  className="h-16 aspect-video bg-card rounded-lg border border-border/50 overflow-hidden relative group shrink-0 shadow-sm hover:shadow-md hover:border-primary/50 transition-all"
                 >
                   <img src={`atom://${snap}`} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-matte-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-3 transition-opacity backdrop-blur-[2px]">
+                  <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-2 transition-opacity backdrop-blur-[1px]">
                     <button
                       onClick={() =>
                         editor?.commands.insertContent(
                           `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${snap}" alt="Snapshot" class="w-full" /></div>\n`
                         )
                       }
-                      className="bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground p-2 rounded-xl transition-all"
+                      className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-lg transition-all"
                       title="Insert Asset to Editor"
                     >
-                      <ImageIcon className="w-4 h-4" />
+                      <ImageIcon className="w-3 h-3" />
                     </button>
                     <button
                       onClick={() => runOCR(snap)}
                       className={cn(
-                        'bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground p-2 rounded-xl transition-all',
+                        'bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-lg transition-all',
                         ocrLoading === snap && 'animate-pulse'
                       )}
                       title="Analyze Evidence with AI"
                       disabled={!!ocrLoading}
                     >
                       {ocrLoading === snap ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="w-3 h-3 animate-spin" />
                       ) : (
-                        <Zap className="w-4 h-4" />
+                        <Zap className="w-3 h-3" />
                       )}
                     </button>
                   </div>

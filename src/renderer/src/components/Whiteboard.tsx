@@ -68,7 +68,7 @@ function WhiteboardInner({ initialData, onSave, onOpenNote }: WhiteboardProps): 
       event.preventDefault()
       // Try getting custom type, fallback to text/plain
       const raw =
-        event.dataTransfer.getData('application/omini-note') ||
+        event.dataTransfer.getData('application/omni-note') ||
         event.dataTransfer.getData('text/plain')
 
       if (!raw) return

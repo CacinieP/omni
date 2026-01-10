@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useCallback } from 'react'
 import {
   ReactFlow,
   Background,
@@ -16,23 +16,93 @@ import { parseMarkdownToMap } from '../lib/markdown-map'
 interface MindMapProps {
   markdown: string
   onNodeClick?: (label: string) => void
+  onMarkdownChange?: (newMarkdown: string) => void
 }
 
-function MindMapInner({ markdown }: MindMapProps): React.JSX.Element {
+function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<any>([])
 
   const nodeTypes = useMemo(() => ({ text: TextNode }), [])
 
+  const handleAddChild = useCallback(
+    (parentId: string) => {
+      if (!onMarkdownChange) return
+      const lines = markdown.split('\n')
+      const lineIndex = parseInt(parentId.replace('heading-', ''), 10)
+
+      if (isNaN(lineIndex) || !lines[lineIndex]) return
+
+      const parentLine = lines[lineIndex]
+      const match = parentLine.match(/^(#+)\s/)
+      if (!match) return
+
+      const parentLevel = match[1].length
+      // Limit depth if needed, but standard md is fine
+      const childHashes = '#'.repeat(parentLevel + 1)
+      const newNodeLabel = 'New Node'
+
+      // Find insertion point: end of parent's section (before next sibling/uncle)
+      let insertIndex = lineIndex + 1
+      while (insertIndex < lines.length) {
+        const line = lines[insertIndex]
+        const hMatch = line.match(/^(#+)\s/)
+        if (hMatch) {
+          const level = hMatch[1].length
+          if (level <= parentLevel) {
+            break
+          }
+        }
+        insertIndex++
+      }
+
+      // Insert new lines
+      const newLines = ['', `${childHashes} ${newNodeLabel}`]
+      lines.splice(insertIndex, 0, ...newLines)
+
+      onMarkdownChange(lines.join('\n'))
+    },
+    [markdown, onMarkdownChange]
+  )
+
+  const handleRename = useCallback(
+    (id: string, newLabel: string) => {
+      if (!onMarkdownChange) return
+      const lines = markdown.split('\n')
+      const lineIndex = parseInt(id.replace('heading-', ''), 10)
+
+      if (isNaN(lineIndex) || !lines[lineIndex]) return
+
+      // Replace label, keeping hashes
+      const line = lines[lineIndex]
+      if (line.match(/^(#+)\s/)) {
+        lines[lineIndex] = line.replace(/^(#+\s+)(.*)/, `$1${newLabel}`)
+        onMarkdownChange(lines.join('\n'))
+      }
+    },
+    [markdown, onMarkdownChange]
+  )
+
   // Recalculate layout when markdown changes
   useEffect(() => {
     const { nodes: newNodes, edges: newEdges } = parseMarkdownToMap(markdown)
-    setNodes(newNodes)
+
+    // Inject interactive handlers
+    const interactiveNodes = newNodes.map((node) => ({
+      ...node,
+      data: {
+        ...node.data,
+        onAddChild: handleAddChild,
+        onRename: handleRename
+      }
+    }))
+
+    setNodes(interactiveNodes)
     setEdges(newEdges)
-  }, [markdown, setNodes, setEdges])
+  }, [markdown, setNodes, setEdges, handleAddChild, handleRename])
 
   return (
-    <div className="w-full h-full relative font-sans text-black">
+    <div className="w-full h-full relative font-sans text-black animate-in fade-in duration-700">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -44,8 +114,8 @@ function MindMapInner({ markdown }: MindMapProps): React.JSX.Element {
         minZoom={0.1}
       >
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
-        <Controls className="bg-white border-gray-200 shadow-xl" />
-        <MiniMap className="bg-white border-gray-200" />
+        <Controls className="bg-white border-gray-200 shadow-xl rounded-xl" />
+        <MiniMap className="bg-white border-gray-200 rounded-xl" />
       </ReactFlow>
     </div>
   )

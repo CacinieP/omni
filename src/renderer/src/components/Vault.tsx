@@ -20,9 +20,12 @@ import {
   ScanText,
   Search,
   PanelLeft,
-  PanelRight
+  PanelRight,
+  Download,
+  Square,
+  FilePlus
 } from 'lucide-react'
-import BookSpine from './BookSpine'
+import { ReactReader } from 'react-reader'
 import { cn } from '../lib/utils'
 
 function Vault(): React.JSX.Element {
@@ -35,9 +38,15 @@ function Vault(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [isTopmost, setIsTopmost] = useState(false)
   const [section, setSection] = useState<'bookshelf' | 'notebooks' | 'gallery'>('bookshelf')
-  const [viewMode, setViewMode] = useState<'standing' | 'cover'>('standing')
+  const [viewMode, setViewMode] = useState<'list' | 'cover'>('cover')
+  const [readingBook, setReadingBook] = useState<string | null>(null)
+  const [selectedText, setSelectedText] = useState<string | null>(null)
+  const [location, setLocation] = useState<string | number>(0)
   const [tagFilter, setTagFilter] = useState<string>('')
-  const [isDarkMode, setIsDarkMode] = useState(true)
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    const saved = localStorage.getItem('omni-theme')
+    return saved ? saved === 'dark' : true
+  })
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   const [sortMode, setSortMode] = useState<'date-desc' | 'date-asc' | 'name'>('date-desc')
   const [editingItem, setEditingItem] = useState<string | null>(null)
@@ -48,6 +57,7 @@ function Vault(): React.JSX.Element {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode)
+    localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
 
   const checkTopmost = async () => {
@@ -185,6 +195,26 @@ function Vault(): React.JSX.Element {
     }
   }
 
+  const saveHighlight = async () => {
+    if (!selectedText || !readingBook) return
+    try {
+      const bookName = readingBook.split(/[/\\]/).pop() || 'Unknown Book'
+      const noteName = `Fusion_Clip_${Date.now()}.md`
+      const notePath = `Notes/${noteName}`
+      const content = `> ${selectedText}\n\n-- *${bookName}*\nCaptured: ${new Date().toLocaleString()}`
+
+      await window.api.writeFile(notePath, content)
+
+      setSelectedText(null)
+      if (confirm(`Saved to ${noteName}. Open Editor now?`)) {
+        window.api.openEditor()
+      }
+    } catch (e: any) {
+      console.error(e)
+      alert("Failed to save highlight")
+    }
+  }
+
   const filteredItems = items
     .filter((item) => {
       if (section === 'bookshelf' && item.type !== 'book') return false
@@ -236,7 +266,7 @@ function Vault(): React.JSX.Element {
               <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80">
                 Navigator
               </span>
-              <div className="text-[10px] text-muted-foreground font-bold">Omini Vault</div>
+              <div className="text-[10px] text-muted-foreground font-bold">Omni Vault</div>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -351,10 +381,10 @@ function Vault(): React.JSX.Element {
 
           <div className="flex items-center gap-3 no-drag">
             <button
-              onClick={() => setViewMode(viewMode === 'standing' ? 'cover' : 'standing')}
+              onClick={() => setViewMode(viewMode === 'list' ? 'cover' : 'list')}
               className="px-4 py-2 rounded-xl bg-muted/50 hover:bg-primary hover:text-white transition-all text-[10px] font-black uppercase tracking-widest border border-border/30"
             >
-              {viewMode === 'standing' ? 'Cover View' : 'Spine View'}
+              {viewMode === 'list' ? 'Switch to Grid' : 'Switch to List'}
             </button>
 
             <div className="w-px h-6 bg-border/20 mx-2" />
@@ -374,6 +404,12 @@ function Vault(): React.JSX.Element {
                 )}
               >
                 {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => window.api.windowToggleMaximize()}
+                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
+              >
+                <Square className="w-4 h-4" />
               </button>
               <button
                 onClick={() => window.api.windowMinimize()}
@@ -417,77 +453,91 @@ function Vault(): React.JSX.Element {
             <div
               className={cn(
                 'grid gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500',
-                section === 'bookshelf' && viewMode === 'standing'
-                  ? 'flex flex-wrap items-end gap-x-1 gap-y-12' // Standing books layout
+                section === 'bookshelf' && viewMode === 'list'
+                  ? 'flex flex-col gap-4'
                   : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
               )}
             >
               {section === 'bookshelf' && (
                 <div className="contents">
-                  {viewMode === 'standing'
+                  {viewMode === 'list'
                     ? filteredItems.map((book) => (
                       <div
                         key={book.path}
-                        className="group/item relative h-48 w-12 perspective-1000"
+                        onClick={() => {
+                          if (editingItem !== book.path) setReadingBook(book.path)
+                        }}
+                        className="group flex items-center gap-6 p-4 bg-card border border-border/50 rounded-2xl hover:bg-muted/30 cursor-pointer transition-all hover:scale-[1.01] shadow-sm hover:shadow-md"
                       >
-                        <BookSpine title={book.name} color="hsl(var(--primary))" height="100%" />
+                        <div className="w-12 h-16 bg-primary/10 rounded-lg flex items-center justify-center text-primary shrink-0 shadow-inner">
+                          <Book className="w-6 h-6" />
+                        </div>
+
                         {editingItem === book.path ? (
-                          <div className="absolute -bottom-8 left-0 right-0 z-20">
-                            <input
-                              className="w-full bg-input border border-primary rounded px-1 py-0.5 text-[10px] text-center"
-                              value={renameValue}
-                              onChange={(e) => setRenameValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleRename(book.path)
-                                if (e.key === 'Escape') setEditingItem(null)
-                              }}
-                              onBlur={() => setEditingItem(null)}
-                              autoFocus
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                          </div>
+                          <input
+                            className="flex-1 bg-input border border-primary rounded px-2 py-1 text-sm font-bold"
+                            value={renameValue}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleRename(book.path)
+                              if (e.key === 'Escape') setEditingItem(null)
+                            }}
+                            onBlur={() => setEditingItem(null)}
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()}
+                          />
                         ) : (
-                          /* Item Controls Overlay */
-                          <div className="absolute -bottom-8 left-0 right-0 flex justify-center gap-1 opacity-0 group-hover/item:opacity-100 transition-opacity z-10">
-                            <button
-                              onClick={() => window.api.showItemInFolder(book.path)}
-                              className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-full shadow-lg border border-border/20"
-                              title="Open in Folder"
-                            >
-                              <FolderOpen className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setEditingItem(book.path)
-                                setRenameValue(book.name.replace(/\.[^/.]+$/, ""))
-                              }}
-                              className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-full shadow-lg border border-border/20"
-                              title="Rename"
-                            >
-                              <Edit className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                handleDelete(book.path)
-                              }}
-                              className="p-1.5 bg-card/80 hover:bg-red-500 hover:text-white rounded-full shadow-lg border border-border/20"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                          <div className="flex-1 min-w-0">
+                            <h3 className="font-bold text-base truncate">{book.name}</h3>
+                            <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
+                              {new Date(book.date).toLocaleDateString()}
+                            </p>
                           </div>
                         )}
+
+                        <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                          {/* Actions */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              window.api.exportFile(book.path)
+                            }}
+                            className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
+                            title="Export"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setEditingItem(book.path)
+                              setRenameValue(book.name.replace(/\.[^/.]+$/, ""))
+                            }}
+                            className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
+                            title="Rename"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleDelete(book.path)
+                            }}
+                            className="p-2 bg-card/80 hover:bg-red-500 hover:text-white rounded-lg border border-border/20 shadow-sm"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     ))
                     : filteredItems.map((book) => (
                       <div
                         key={book.path}
                         onClick={() => {
-                          if (editingItem !== book.path) window.api.showItemInFolder(book.path)
+                          if (editingItem !== book.path) setReadingBook(book.path)
                         }}
-                        className="aspect-[2/3] bg-card rounded-xl border border-border/50 flex items-center justify-center shadow-sm hover:shadow-md transition-all cursor-pointer group relative"
+                        className="aspect-[2/3] bg-card rounded-xl border border-border/50 flex items-center justify-center shadow-sm hover:shadow-md transition-all cursor-pointer group relative hover:-translate-y-1"
                       >
                         {editingItem === book.path ? (
                           <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex items-center justify-center p-4 rounded-xl">
@@ -507,17 +557,16 @@ function Vault(): React.JSX.Element {
                         ) : (
                           <>
                             <Book className="w-12 h-12 text-muted-foreground/30 group-hover:text-primary transition-colors" />
-                            <span className="sr-only">{book.name}</span>
                             <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  window.api.showItemInFolder(book.path)
+                                  window.api.exportFile(book.path)
                                 }}
                                 className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
-                                title="Open in Folder"
+                                title="Export"
                               >
-                                <FolderOpen className="w-3 h-3" />
+                                <Download className="w-3 h-3" />
                               </button>
                               <button
                                 onClick={(e) => {
@@ -541,8 +590,8 @@ function Vault(): React.JSX.Element {
                                 <Trash2 className="w-3 h-3" />
                               </button>
                             </div>
-                            <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/20 to-transparent">
-                              <div className="text-[10px] text-center font-bold truncate px-2">{book.name}</div>
+                            <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/40 to-transparent rounded-b-xl">
+                              <div className="text-xs text-center font-bold truncate px-2 text-foreground/90">{book.name}</div>
                             </div>
                           </>
                         )}
@@ -626,6 +675,16 @@ function Vault(): React.JSX.Element {
                         className="p-1.5 bg-card/90 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
                       >
                         <FolderOpen className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          window.api.exportFile(note.path)
+                        }}
+                        className="p-1.5 bg-card/90 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
+                        title="Export"
+                      >
+                        <Download className="w-3 h-3" />
                       </button>
                       <button
                         onClick={(e) => {
@@ -727,6 +786,16 @@ function Vault(): React.JSX.Element {
                         className="p-1.5 bg-black/50 hover:bg-primary text-white rounded-lg backdrop-blur"
                       >
                         <FolderOpen className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          window.api.exportFile(media.path)
+                        }}
+                        className="p-1.5 bg-black/50 hover:bg-primary text-white rounded-lg backdrop-blur"
+                        title="Export"
+                      >
+                        <Download className="w-3 h-3" />
                       </button>
                       <button
                         onClick={(e) => {
@@ -866,6 +935,64 @@ function Vault(): React.JSX.Element {
           </div>
         )}
       </div>
+
+      {/* EPUB Reader Overlay */}
+      {readingBook && (
+        <div className="fixed inset-0 z-50 bg-background flex flex-col animate-in slide-in-from-bottom duration-500 no-drag">
+          <div className="h-14 border-b border-border/50 flex items-center justify-between px-6 bg-background/50 backdrop-blur-md z-10">
+            <div className="flex items-center gap-3">
+              <Book className="w-5 h-5 text-primary" />
+              <span className="font-bold text-sm truncate max-w-lg">{readingBook.split(/[/\\]/).pop()}</span>
+              {selectedText && (
+                <button
+                  onClick={saveHighlight}
+                  className="flex items-center gap-2 px-3 py-1 bg-primary text-primary-foreground text-xs font-bold rounded-full animate-in slide-in-from-left-4 fade-in duration-300 shadow-lg hover:scale-105 transition-transform"
+                >
+                  <FilePlus className="w-3 h-3" />
+                  <span>Save Clip</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setReadingBook(null)}
+                className="p-2.5 hover:bg-muted rounded-full text-muted-foreground hover:text-foreground transition-all active:scale-95 border border-transparent hover:border-border/50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 relative bg-card/20">
+            <ReactReader
+              url={`atom://${readingBook}`}
+              getRendition={(rendition) => {
+                rendition.on('selected', async (cfiRange) => {
+                  try {
+                    const range = await rendition.book.getRange(cfiRange)
+                    if (range) {
+                      setSelectedText(range.toString())
+                    }
+                  } catch (e) {
+                    console.error("Selection error", e)
+                  }
+                })
+                // Clear selection on tap outside?
+                rendition.on('click', () => {
+                  // setSelectedText(null) // Optional: might annoy user if valid selection clearing
+                })
+              }}
+              location={location}
+              locationChanged={(epubcifi) => setLocation(epubcifi)}
+              title={readingBook.split(/[/\\]/).pop() || 'Book'}
+              epubOptions={{
+                flow: 'scrolled',
+                manager: 'default'
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <style>{`.bg-matte-black { background-color: #121212; } .animate-bounce-slow { animation: bounce 3s infinite; } .drag { -webkit-app-region: drag; } .no-drag { -webkit-app-region: no-drag; }`}</style>
     </div>

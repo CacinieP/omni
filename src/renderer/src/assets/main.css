@@ -4,7 +4,7 @@
 
 @layer base {
   :root {
-    /* Omini Business Design System - Light Mode */
+    /* Omni Business Design System - Light Mode */
     --background: 0 0% 93%;
     /* #EDEDED - Marble White background */
     --foreground: 0 0% 7%;
@@ -38,7 +38,7 @@
 
     --radius: 0.75rem;
 
-    /* Omini Palette Globals */
+    /* Omni Palette Globals */
     --matte-black: #121212;
     --dark-carbon: #2c2c2c;
     --antique-bronze: #b08968;
@@ -46,7 +46,7 @@
   }
 
   .dark {
-    /* Omini Business Design System - Dark Mode */
+    /* Omni Business Design System - Dark Mode */
     --background: 0 0% 17%;
     /* #2C2C2C - Dark Carbon (Seamless background) */
     --foreground: 0 0% 93%;
@@ -179,4 +179,18 @@ pre {
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: var(--antique-bronze);
+}
+
+/* No Scrollbar Utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Enhanced Markdown Images */
+.ProseMirror img, .markdown-body img {
+  @apply rounded-xl border border-border/50 shadow-lg my-6 max-w-full h-auto object-cover block mx-auto transition-transform hover:scale-[1.01];
 }
