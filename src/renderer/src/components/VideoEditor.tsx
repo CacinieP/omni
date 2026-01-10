@@ -1,0 +1,626 @@
+import { useRef, useState, useEffect } from 'react'
+import { useEditor, EditorContent } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import {
+  ImageIcon,
+  Clock,
+  Save,
+  Play,
+  X,
+  Crop,
+  Maximize,
+  Zap,
+  Loader2,
+  Mic,
+  AlertCircle,
+  Sparkles,
+  Minus,
+  Pin,
+  PinOff
+} from 'lucide-react'
+import { cn } from '../lib/utils'
+
+interface VideoEditorProps {
+  videoPath: string
+  notePath: string
+  initialContent: string
+  onSave: (content: string) => void
+  onClose?: () => void
+  toggleTopmost?: () => void
+  isTopmost?: boolean
+}
+
+export function VideoEditor({
+  videoPath,
+  initialContent,
+  onSave,
+  onClose,
+  toggleTopmost,
+  isTopmost
+}: VideoEditorProps) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [snapshots, setSnapshots] = useState<string[]>([])
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [snapshotMode, setSnapshotMode] = useState<'full' | 'area'>('full')
+  const [isSelecting, setIsSelecting] = useState(false)
+  const [selection, setSelection] = useState<{
+    startX: number
+    startY: number
+    currentX: number
+    currentY: number
+  } | null>(null)
+  const [ocrLoading, setOcrLoading] = useState<string | null>(null)
+  const [asrLoading, setAsrLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const videoName = videoPath.split('/').pop()?.split('.')[0] || 'Unknown'
+  const assetFolder = `Assets/${videoName}`
+
+  const editor = useEditor({
+    extensions: [StarterKit],
+    content: initialContent,
+    editorProps: {
+      attributes: {
+        class:
+          'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[300px] p-8 text-lg font-light leading-relaxed'
+      }
+    }
+  })
+
+  const togglePlay = () => {
+    if (!videoRef.current) return
+    if (videoRef.current.paused) {
+      videoRef.current.play()
+      setIsPlaying(true)
+    } else {
+      videoRef.current.pause()
+      setIsPlaying(false)
+    }
+  }
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isTyping = document.activeElement?.closest('.ProseMirror')
+      if (isTyping && !e.altKey) return
+
+      if (e.key === ' ') {
+        e.preventDefault()
+        togglePlay()
+      }
+      if (e.key === 'ArrowLeft') {
+        if (videoRef.current) {
+          e.preventDefault()
+          videoRef.current.currentTime -= 5
+        }
+      }
+      if (e.key === 'ArrowRight') {
+        if (videoRef.current) {
+          e.preventDefault()
+          videoRef.current.currentTime += 5
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isPlaying])
+
+  useEffect(() => {
+    const loadSnapshots = async () => {
+      try {
+        const files = await window.api.getFiles(assetFolder)
+        setSnapshots(files.filter((f) => f.name.endsWith('.png')).map((f) => f.path))
+      } catch {
+        setSnapshots([])
+      }
+    }
+    loadSnapshots()
+  }, [assetFolder])
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (videoRef.current) {
+        setCurrentTime(videoRef.current.currentTime)
+      }
+    }, 500)
+    return () => clearInterval(interval)
+  }, [])
+
+  const seekTo = (seconds: number) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = seconds
+      videoRef.current.play()
+      setIsPlaying(true)
+    }
+  }
+
+  useEffect(() => {
+    if (!editor) return
+
+    const handleLinkClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      const anchor = target.closest('a')
+      if (anchor) {
+        const href = anchor.getAttribute('href')
+        if (href && href.startsWith('#t=')) {
+          e.preventDefault()
+          seekTo(parseFloat(href.split('=')[1]))
+          return
+        }
+      }
+
+      const text = target.innerText
+      const tsMatch = text.match(/\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/)
+      if (tsMatch) {
+        const h = tsMatch[1] ? parseInt(tsMatch[1]) : 0
+        const m = parseInt(tsMatch[2])
+        const s = parseInt(tsMatch[3])
+        seekTo(h * 3600 + m * 60 + s)
+      }
+    }
+    const editorDom = document.querySelector('.ProseMirror')
+    if (editorDom) editorDom.addEventListener('click', handleLinkClick as any)
+    return () => {
+      if (editorDom) editorDom.removeEventListener('click', handleLinkClick as any)
+    }
+  }, [editor])
+
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60)
+    const s = Math.floor(seconds % 60)
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+  }
+
+  const insertTimestamp = () => {
+    if (!editor || !videoRef.current) return
+    const t = videoRef.current.currentTime
+    const label = formatTime(t)
+    const link = `<a href="#t=${t.toFixed(2)}" class="text-primary font-mono font-black decoration-primary/30 underline-offset-4 hover:underline">[${label}]</a> `
+    editor.commands.insertContent(link)
+  }
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (snapshotMode !== 'area') return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    setSelection({ startX: x, startY: y, currentX: x, currentY: y })
+    setIsSelecting(true)
+  }
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!isSelecting || !selection) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    setSelection((prev) => (prev ? { ...prev, currentX: x, currentY: y } : null))
+  }
+
+  const handleMouseUp = () => {
+    setIsSelecting(false)
+  }
+
+  const runOCR = async (snapPath: string) => {
+    setOcrLoading(snapPath)
+    try {
+      const result = await window.api.aiVlmOCR(snapPath)
+      if (result && editor) {
+        editor.commands.insertContent(
+          `\n<blockquote class="border-l-4 border-primary/40 bg-primary/5 p-4 rounded-r-xl my-4"><strong>OCR EXTRACTION</strong><br/>${result}</blockquote>\n`
+        )
+      }
+    } catch (e) {
+      console.error('OCR Failed', e)
+    } finally {
+      setOcrLoading(null)
+    }
+  }
+
+  const runTranscription = async () => {
+    setAsrLoading(true)
+    try {
+      const result = await window.api.aiAsrTranscribe(videoPath)
+      if (result && editor) {
+        editor.commands.insertContent(
+          `\n<div class="bg-muted/30 p-8 rounded-[2rem] border border-border/50 my-6"><strong>INTELLIGENT TRANSCRIPT</strong><p class="mt-4 leading-relaxed opacity-80">${result}</p></div>\n`
+        )
+      }
+    } catch (e) {
+      console.error('ASR Failed', e)
+    } finally {
+      setAsrLoading(false)
+    }
+  }
+
+  const takeScreenshot = async () => {
+    if (!videoRef.current) return
+    const video = videoRef.current
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    if (snapshotMode === 'area' && selection) {
+      const x = Math.min(selection.startX, selection.currentX)
+      const y = Math.min(selection.startY, selection.currentY)
+      const width = Math.abs(selection.currentX - selection.startX)
+      const height = Math.abs(selection.currentY - selection.startY)
+
+      if (width < 10 || height < 10) return
+
+      const videoWidth = video.videoWidth
+      const videoHeight = video.videoHeight
+      const clientWidth = video.clientWidth
+      const clientHeight = video.clientHeight
+
+      const videoRatio = videoWidth / videoHeight
+      const clientRatio = clientWidth / clientHeight
+
+      let displayWidth, displayHeight, xOffset, yOffset
+      if (clientRatio > videoRatio) {
+        displayHeight = clientHeight
+        displayWidth = displayHeight * videoRatio
+        xOffset = (clientWidth - displayWidth) / 2
+        yOffset = 0
+      } else {
+        displayWidth = clientWidth
+        displayHeight = displayWidth / videoRatio
+        xOffset = 0
+        yOffset = (clientHeight - displayHeight) / 2
+      }
+
+      const scaleX = videoWidth / displayWidth
+      const scaleY = videoHeight / displayHeight
+
+      const cropX = (x - xOffset) * scaleX
+      const cropY = (y - yOffset) * scaleY
+      const cropW = width * scaleX
+      const cropH = height * scaleY
+
+      canvas.width = cropW
+      canvas.height = cropH
+      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH)
+    } else {
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      ctx.drawImage(video, 0, 0)
+    }
+
+    canvas.toBlob(async (blob) => {
+      if (!blob) return
+      const buffer = await blob.arrayBuffer()
+      const fileName = `${assetFolder}/Snap-${Date.now()}.png`
+      await window.api.writeBuffer(fileName, buffer)
+      setSnapshots((prev) => [fileName, ...prev])
+      if (editor) {
+        editor.commands.insertContent(
+          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${fileName}" alt="Snapshot" class="w-full" /></div>\n`
+        )
+      }
+      setSelection(null)
+    }, 'image/png')
+  }
+  const updatePlaybackRate = (rate: number) => {
+    setPlaybackRate(rate)
+    if (videoRef.current) videoRef.current.playbackRate = rate
+  }
+
+  const handleTranscribe = async () => {
+    setAsrLoading(true)
+    try {
+      const text = await window.api.aiAsrTranscribe(videoPath)
+      if (editor) {
+        const timestamp = new Date().toLocaleTimeString()
+        editor.commands.focus('end')
+        editor.commands.insertContent(`
+          <h3>🎙️ Transcript [${timestamp}]</h3>
+          <blockquote>${text}</blockquote>
+          <hr />
+        `)
+        onSave(editor.getHTML())
+      }
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setAsrLoading(false)
+    }
+  }
+
+  return (
+    <div className="flex h-full bg-background text-foreground overflow-hidden">
+      {/* Video Stage */}
+      <div className="flex-1 flex flex-col bg-matte-black relative group min-w-0">
+        <div className="flex-1 relative flex items-center justify-center transition-all duration-700">
+          {error ? (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-card text-muted-foreground gap-6 p-12 text-center animate-in fade-in">
+              <AlertCircle className="w-16 h-16 text-red-500/30" />
+              <div>
+                <p className="text-xl font-light tracking-widest uppercase text-foreground">
+                  Media Fault
+                </p>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] mt-2 opacity-50">
+                  Link Broken: {videoPath}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <video
+              ref={videoRef}
+              className="w-full h-full object-contain"
+              src={`atom://${videoPath}`}
+              crossOrigin="anonymous"
+              onError={() => setError('Failed to load video source.')}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+            />
+          )}
+
+          {snapshotMode === 'area' && (
+            <div
+              className="absolute inset-0 z-20 cursor-crosshair"
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              title="Drag to select cropping area"
+            >
+              {selection && (
+                <div
+                  className="absolute border-2 border-primary bg-primary/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.6)] backdrop-blur-[2px]"
+                  style={{
+                    left: Math.min(selection.startX, selection.currentX),
+                    top: Math.min(selection.startY, selection.currentY),
+                    width: Math.abs(selection.currentX - selection.startX),
+                    height: Math.abs(selection.currentY - selection.startY)
+                  }}
+                >
+                  <div className="absolute -top-8 left-0 px-2 py-1 bg-primary text-primary-foreground text-[10px] font-black uppercase rounded-t-lg">
+                    Precision Crop
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!isPlaying && !isSelecting && !error && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-[2px] pointer-events-none group-hover:bg-black/10 transition-all duration-500">
+            <button
+              onClick={togglePlay}
+              className="w-24 h-24 bg-primary/90 text-primary-foreground rounded-full flex items-center justify-center backdrop-blur-md pointer-events-auto hover:bg-primary hover:scale-110 active:scale-95 transition-all shadow-[0_0_50px_rgba(176,137,104,0.4)]"
+              title="Start Playback"
+            >
+              <Play className="w-10 h-10 fill-current ml-1" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Note Panel */}
+      <div className="w-[500px] flex flex-col bg-card border-l border-border/30 shrink-0 shadow-2xl relative z-10">
+        {/* Panel Header/Controls */}
+        <div className="h-24 border-b border-border/30 flex items-center justify-between px-8 bg-card shrink-0 drag">
+          <div className="flex flex-col gap-2 flex-1 min-w-0 no-drag">
+            <div className="flex items-center gap-3">
+              {onClose && (
+                <button
+                  onClick={onClose}
+                  className="p-2 hover:bg-muted rounded-xl transition-all"
+                  title="Close Broadcast Editor"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+              <h3 className="font-black uppercase tracking-widest text-xs truncate opacity-80">
+                {videoName}
+              </h3>
+            </div>
+            <div className="flex bg-muted/50 rounded-xl p-1 border border-border/30 shadow-inner w-fit">
+              {[1, 1.5, 2, 3].map((rate) => (
+                <button
+                  key={rate}
+                  onClick={() => updatePlaybackRate(rate)}
+                  className={cn(
+                    'px-3 py-1 rounded-lg text-[10px] font-black transition-all',
+                    playbackRate === rate
+                      ? 'bg-primary text-primary-foreground shadow-lg'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  title={`Set Speed to ${rate}x`}
+                >
+                  {rate}x
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 no-drag">
+            <button
+              onClick={() => onSave(editor?.getHTML() || '')}
+              className="p-3 rounded-2xl bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground transition-all active:scale-90 shadow-lg shadow-primary/5"
+              title="Save Media Insight"
+            >
+              <Save className="w-5 h-5" />
+            </button>
+
+            <div className="w-px h-8 bg-border/20 mx-2" />
+
+            {/* Window Controls */}
+            <div className="flex items-center gap-1.5 align-middle">
+              {toggleTopmost && (
+                <button
+                  onClick={toggleTopmost}
+                  className={cn(
+                    'p-2 rounded-xl border border-border/30 transition-all hover:bg-muted/50 shadow-sm',
+                    isTopmost
+                      ? 'text-primary bg-primary/10 border-primary'
+                      : 'text-muted-foreground'
+                  )}
+                  title={isTopmost ? 'Unpin Window' : 'Pin to Top'}
+                >
+                  {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                </button>
+              )}
+              <button
+                onClick={() => window.api.windowMinimize()}
+                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
+                title="Minimize Editor"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => window.api.windowClose()}
+                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
+                title="Shutdown Editor"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Intelligent Tools Ribbon */}
+        <div className="px-8 py-4 border-b border-border/20 flex gap-4 items-center overflow-x-auto no-scrollbar">
+          <button
+            onClick={insertTimestamp}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-card border border-border/50 hover:border-primary/50 text-[10px] font-black uppercase tracking-widest text-primary transition-all shadow-sm"
+            title="Insert Media Benchmark"
+          >
+            <Clock className="w-4 h-4" />
+            <span>{formatTime(currentTime)}</span>
+          </button>
+
+          <button
+            onClick={handleTranscribe}
+            disabled={asrLoading}
+            className={cn(
+              "flex items-center gap-2 px-4 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm",
+              asrLoading
+                ? "bg-muted cursor-wait opacity-50"
+                : "bg-card hover:border-purple-500/50 text-purple-500 hover:bg-purple-500/10"
+            )}
+            title="Generate AI Captions"
+          >
+            {asrLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            <span>{asrLoading ? 'Processing...' : 'Transcribe'}</span>
+          </button>
+
+          <div className="h-6 w-px bg-border/30" />
+
+          <div className="flex bg-muted/80 rounded-2xl p-1 border border-border/30 shadow-inner">
+            <button
+              onClick={() => {
+                setSnapshotMode('full')
+                setSelection(null)
+              }}
+              className={cn(
+                'p-2 rounded-xl transition-all',
+                snapshotMode === 'full'
+                  ? 'bg-card shadow-sm text-primary'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              title="Full Frame Snapshot"
+            >
+              <Maximize className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setSnapshotMode('area')}
+              className={cn(
+                'p-2 rounded-xl transition-all',
+                snapshotMode === 'area'
+                  ? 'bg-card shadow-sm text-primary'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              title="Precision Area Capture"
+            >
+              <Crop className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            onClick={takeScreenshot}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+            title="Capture Evidence"
+          >
+            <ImageIcon className="w-4 h-4" />
+            <span>{snapshotMode === 'area' ? 'Precision' : 'Snapshot'}</span>
+          </button>
+
+          <button
+            onClick={runTranscription}
+            disabled={asrLoading}
+            className={cn(
+              'flex items-center gap-2 px-4 py-2.5 rounded-2xl border transition-all text-[10px] font-black uppercase tracking-widest',
+              asrLoading
+                ? 'bg-muted border-primary/50 text-primary animate-pulse'
+                : 'bg-card border-border/50 hover:border-primary/50 text-muted-foreground hover:text-primary'
+            )}
+            title="AI Transcription Sync"
+          >
+            {asrLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+            <span>AI Audio</span>
+          </button>
+        </div>
+
+        {/* Prose Content */}
+        <div className="flex-1 overflow-auto bg-card custom-scrollbar">
+          <EditorContent editor={editor} />
+        </div>
+
+        {/* Evidence Drawer */}
+        {snapshots.length > 0 && (
+          <div className="border-t border-border/30 bg-muted/30 p-6 shrink-0 h-48 overflow-hidden">
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground flex items-center gap-2">
+                <Sparkles className="w-3 h-3 text-primary" /> Visual Assets
+              </span>
+            </div>
+            <div className="flex gap-4 overflow-x-auto h-full pb-8 no-scrollbar">
+              {snapshots.map((snap) => (
+                <div
+                  key={snap}
+                  className="h-24 aspect-video bg-card rounded-2xl border border-border/50 overflow-hidden relative group shrink-0 shadow-lg hover:border-primary/50 transition-all"
+                >
+                  <img src={`atom://${snap}`} className="w-full h-full object-cover" />
+                  <div className="absolute inset-0 bg-matte-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-3 transition-opacity backdrop-blur-[2px]">
+                    <button
+                      onClick={() =>
+                        editor?.commands.insertContent(
+                          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${snap}" alt="Snapshot" class="w-full" /></div>\n`
+                        )
+                      }
+                      className="bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground p-2 rounded-xl transition-all"
+                      title="Insert Asset to Editor"
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => runOCR(snap)}
+                      className={cn(
+                        'bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground p-2 rounded-xl transition-all',
+                        ocrLoading === snap && 'animate-pulse'
+                      )}
+                      title="Analyze Evidence with AI"
+                      disabled={!!ocrLoading}
+                    >
+                      {ocrLoading === snap ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Zap className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <style>{`.bg-matte-black { background-color: #121212; }`}</style>
+    </div>
+  )
+}

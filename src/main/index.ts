@@ -1,0 +1,749 @@
+import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain,
+  Tray,
+  Menu,
+  globalShortcut,
+  desktopCapturer,
+  protocol,
+  net,
+  Notification,
+  dialog
+} from 'electron'
+import { join, relative, isAbsolute } from 'path'
+import { pathToFileURL } from 'url'
+import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import icon from '../../resources/icon.png?asset'
+import fs from 'node:fs/promises'
+// import { chromium } from 'playwright' // Removed
+import TurndownService from 'turndown'
+
+let flowWindow: BrowserWindow | null = null
+let editorWindow: BrowserWindow | null = null
+let vaultWindow: BrowserWindow | null = null
+let lensWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+
+const HOME_DIR = app.getPath('home')
+const USER_DATA = app.getPath('userData')
+const CONFIG_PATH = join(USER_DATA, 'AppConfig.json')
+
+let OMINI_ROOT = join(HOME_DIR, 'Desktop', 'Omini', 'MyDigitalLife')
+
+// Load Config
+try {
+  // Use node:fs for synchronous read during startup
+  const fsSync = require('node:fs')
+  if (fsSync.existsSync(CONFIG_PATH)) {
+    const config = JSON.parse(fsSync.readFileSync(CONFIG_PATH, 'utf-8'))
+    if (config.rootPath) {
+      OMINI_ROOT = config.rootPath
+    }
+  }
+} catch (e) {
+  console.error('Failed to load AppConfig', e)
+}
+
+// Helper to update derived paths (though they should be getters if OMINI_ROOT changes)
+// However, since we restart or just use OMINI_ROOT directly in join(), getters are better.
+// Refactoring usages to dynamic joins or getters.
+
+let tagsCache: Record<string, string[]> | null = null
+let tagsSaveTimeout: NodeJS.Timeout | null = null
+
+const loadTagsCache = async () => {
+  if (tagsCache) return
+  try {
+    const data = await fs.readFile(join(OMINI_ROOT, 'Tags.json'), 'utf-8')
+    tagsCache = JSON.parse(data)
+  } catch {
+    tagsCache = {}
+  }
+}
+
+const scheduleTagsSave = () => {
+  if (tagsSaveTimeout) clearTimeout(tagsSaveTimeout)
+  tagsSaveTimeout = setTimeout(async () => {
+    if (!tagsCache) return
+    try {
+      await fs.writeFile(join(OMINI_ROOT, 'Tags.json'), JSON.stringify(tagsCache, null, 2))
+    } catch (e) {
+      console.error('Failed to save tags', e)
+    }
+  }, 2000)
+}
+
+const getLibraryPath = () => join(OMINI_ROOT, 'Library')
+const getNotesPath = () => join(OMINI_ROOT, 'Notes')
+
+function validatePath(targetPath: string): string {
+  const fullPath = join(OMINI_ROOT, targetPath)
+  const rel = relative(OMINI_ROOT, fullPath)
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error('Access Denied: Path traversal detected')
+  }
+  return fullPath
+}
+
+function createFlowWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 750,
+    height: 600,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: true,
+    skipTaskbar: true,
+    autoHideMenuBar: true,
+    ...(process.platform === 'linux' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      backgroundThrottling: false
+    }
+  })
+
+  // win.on('blur', () => win.hide()) // Optional: Hide on blur
+
+  const url =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}`
+      : `file://${join(__dirname, '../renderer/index.html')}`
+
+  win.loadURL(url)
+  return win
+}
+
+function createEditorWindow(): BrowserWindow {
+  if (editorWindow && !editorWindow.isDestroyed()) {
+    editorWindow.focus()
+    return editorWindow
+  }
+
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    show: false,
+    frame: false,
+    transparent: true,
+    autoHideMenuBar: true,
+    ...(process.platform === 'linux' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true
+    }
+  })
+
+  win.on('ready-to-show', () => win.show())
+
+  // Load with query param to route to Editor
+  const url =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}#/editor`
+      : `file://${join(__dirname, '../renderer/index.html')}#/editor`
+
+  win.loadURL(url)
+
+  return win
+}
+
+function createVaultWindow(): BrowserWindow {
+  if (vaultWindow && !vaultWindow.isDestroyed()) {
+    vaultWindow.focus()
+    return vaultWindow
+  }
+
+  const win = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    show: false,
+    autoHideMenuBar: true,
+    titleBarStyle: 'hiddenInset',
+    backgroundColor: '#000000',
+    ...(process.platform === 'linux' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      webSecurity: true // Security Fix
+    }
+  })
+
+  win.on('ready-to-show', () => win.show())
+
+  const url =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}#/vault`
+      : `file://${join(__dirname, '../renderer/index.html')}#/vault`
+
+  win.loadURL(url)
+
+  return win
+}
+
+function createLensWindow(): BrowserWindow {
+  if (lensWindow && !lensWindow.isDestroyed()) {
+    lensWindow.focus()
+    return lensWindow
+  }
+
+  const win = new BrowserWindow({
+    width: 600,
+    height: 400,
+    show: false,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: true,
+    ...(process.platform === 'linux' ? { icon } : {}),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true
+    }
+  })
+
+  win.on('ready-to-show', () => win.show())
+
+  const url =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? `${process.env['ELECTRON_RENDERER_URL']}#/lens`
+      : `file://${join(__dirname, '../renderer/index.html')}#/lens`
+
+  win.loadURL(url)
+
+  return win
+}
+
+function toggleFlowWindow(): void {
+  if (flowWindow && !flowWindow.isDestroyed()) {
+    if (flowWindow.isVisible()) {
+      flowWindow.hide()
+    } else {
+      flowWindow.show()
+      flowWindow.focus()
+    }
+  } else {
+    flowWindow = createFlowWindow()
+  }
+}
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'atom',
+    privileges: {
+      stream: true,
+      bypassCSP: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+])
+
+app.whenReady().then(() => {
+  electronApp.setAppUserModelId('com.omini.app')
+
+  // Register 'atom' protocol for local file access (bypass security for media)
+  // Note: In production you'd want more security checks here
+  protocol.handle('atom', (request) => {
+    const url = request.url.slice('atom://'.length)
+    const filePath = decodeURIComponent(url)
+
+    // Security check
+    let fullPath: string
+    try {
+      fullPath = validatePath(filePath)
+    } catch {
+      return new Response('Access Denied', { status: 403 })
+    }
+
+    const fileUrl = pathToFileURL(fullPath).toString()
+
+    // Pass headers (like Range) to net.fetch to support video streaming/seeking
+    return net.fetch(fileUrl, {
+      headers: request.headers,
+      method: request.method,
+      bypassCustomProtocolHandlers: true
+    })
+  })
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  // Tray
+  tray = new Tray(icon)
+  const contextMenu = Menu.buildFromTemplate([
+    { label: 'Show Flow', click: toggleFlowWindow },
+    {
+      label: 'Open Editor',
+      click: () => {
+        editorWindow = createEditorWindow()
+      }
+    },
+    {
+      label: 'Open Vault',
+      click: () => {
+        vaultWindow = createVaultWindow()
+      }
+    },
+    {
+      label: 'Open Lens',
+      click: () => {
+        lensWindow = createLensWindow()
+      }
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() }
+  ])
+  tray.setToolTip('Omini Flow')
+  tray.setContextMenu(contextMenu)
+  tray.on('double-click', toggleFlowWindow)
+
+  // Shortcuts
+  globalShortcut.register('Alt+Space', toggleFlowWindow)
+
+  // IPC Handlers
+  ipcMain.on('window:open-editor', () => {
+    editorWindow = createEditorWindow()
+  })
+
+  ipcMain.on('window:open-vault', () => {
+    vaultWindow = createVaultWindow()
+  })
+
+  ipcMain.on('window:open-lens', () => {
+    lensWindow = createLensWindow()
+  })
+
+  ipcMain.handle('media:get-sources', async () => {
+    const sources = await desktopCapturer.getSources({ types: ['window', 'screen'] })
+    return sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      thumbnail: source.thumbnail.toDataURL()
+    }))
+  })
+
+  ipcMain.handle('fs:read-dir', async (_, subDir: string) => {
+    try {
+      const target = validatePath(subDir)
+      const dirents = await fs.readdir(target, { withFileTypes: true })
+      return dirents.map((d) => ({
+        name: d.name,
+        isDirectory: d.isDirectory(),
+        path: join(subDir, d.name).replace(/\\/g, '/')
+      }))
+    } catch (e) {
+      console.error(e)
+      return []
+    }
+  })
+
+  ipcMain.handle('fs:read-file', async (_, filePath: string) => {
+    try {
+      const fullPath = validatePath(filePath)
+      return await fs.readFile(fullPath, 'utf-8')
+    } catch (e) {
+      return ''
+    }
+  })
+
+  ipcMain.handle('fs:write-file', async (_, filePath: string, content: string) => {
+    const fullPath = validatePath(filePath)
+    const dir = join(fullPath, '..')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(fullPath, content, 'utf-8')
+  })
+
+  ipcMain.handle('fs:write-buffer', async (_, path, buffer) => {
+    const fullPath = validatePath(path)
+    const dir = join(fullPath, '..')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(fullPath, Buffer.from(buffer))
+    return true
+  })
+
+  ipcMain.handle('fs:rename-file', async (_, oldPath, newPath) => {
+    const fullOld = join(OMINI_ROOT, oldPath)
+    const fullNew = join(OMINI_ROOT, newPath)
+
+    await fs.rename(fullOld, fullNew)
+
+    // Update Tags
+    await loadTagsCache()
+    if (tagsCache && tagsCache[oldPath]) {
+      tagsCache[newPath] = tagsCache[oldPath]
+      delete tagsCache[oldPath]
+      scheduleTagsSave()
+    }
+    return true
+  })
+
+  ipcMain.handle('fs:delete-file', async (_, path) => {
+    const fullPath = join(OMINI_ROOT, path)
+    await fs.unlink(fullPath)
+
+    // Clean Tags
+    await loadTagsCache()
+    if (tagsCache && tagsCache[path]) {
+      delete tagsCache[path]
+      scheduleTagsSave()
+    }
+    return true
+  })
+
+  // --- Pomodoro Summary Scheduler ---
+
+  async function getSettings() {
+    try {
+      const data = await fs.readFile(join(OMINI_ROOT, 'Settings.json'), 'utf-8')
+      return JSON.parse(data)
+    } catch {
+      return {
+        pomodoro: {
+          dailyTime: '22:00',
+          weeklyTime: '20:00',
+          weeklyDay: 0, // Sunday
+          lastDaily: '',
+          lastWeekly: ''
+        },
+        ai: {
+          vlm: { url: '', apiKey: '', modelName: '' },
+          text: { url: '', apiKey: '', modelName: '' },
+          asr: { localModelPath: '' }
+        }
+      }
+    }
+  }
+
+  async function checkSummaries() {
+    const settings = await getSettings()
+    const now = new Date()
+    const currentTime = now.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    })
+    const today = now.toISOString().split('T')[0]
+    const currentDay = now.getDay()
+
+    // Daily Summary Check
+    if (currentTime === settings.pomodoro.dailyTime && settings.pomodoro.lastDaily !== today) {
+      new Notification({
+        title: 'Omini Daily Summary',
+        body: "It's time to review your focus achievements for today!"
+      }).show()
+
+      settings.pomodoro.lastDaily = today
+      await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    }
+
+    // Weekly Summary Check
+    if (
+      currentDay === settings.pomodoro.weeklyDay &&
+      currentTime === settings.pomodoro.weeklyTime &&
+      settings.pomodoro.lastWeekly !== today
+    ) {
+      new Notification({
+        title: 'Omini Weekly Review',
+        body: "Your week in review is ready. Let's see your progress!"
+      }).show()
+
+      settings.pomodoro.lastWeekly = today
+      await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    }
+  }
+
+  setInterval(checkSummaries, 60000) // Check every minute
+
+  ipcMain.handle('pomodoro:get-settings', async () => {
+    return (await getSettings()).pomodoro
+  })
+
+  ipcMain.handle('pomodoro:update-settings', async (_, newSettings) => {
+    const settings = await getSettings()
+    settings.pomodoro = { ...settings.pomodoro, ...newSettings }
+    await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    return true
+  })
+
+  ipcMain.handle('ai:get-settings', async () => {
+    return (await getSettings()).ai
+  })
+
+  ipcMain.handle('ai:update-settings', async (_, newSettings) => {
+    const settings = await getSettings()
+    settings.ai = { ...settings.ai, ...newSettings }
+    await fs.writeFile(join(OMINI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    return true
+  })
+
+  ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
+    const settings = await getSettings()
+    const config = settings.ai.vlm
+    if (!config.url || !config.apiKey) {
+      throw new Error('VLM Settings missing (URL or API Key)')
+    }
+
+    try {
+      const cleanPath = filePath.replace('atom://', '')
+      const fullPath = validatePath(cleanPath)
+      const fileBuffer = await fs.readFile(fullPath)
+      const base64Image = fileBuffer.toString('base64')
+
+      const response = await fetch(`${config.url}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`
+        },
+        body: JSON.stringify({
+          model: config.modelName || 'gpt-4o',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: 'Extract all text from this image. If it is code, return ONLY the code. Use markdown.'
+                },
+                { type: 'image_url', image_url: { url: `data:image/png;base64,${base64Image}` } }
+              ]
+            }
+          ]
+        })
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`API Error: ${response.status} - ${errorText}`)
+      }
+
+      const data: any = await response.json()
+      return data.choices?.[0]?.message?.content || 'No text found.'
+    } catch (e: any) {
+      console.error('VLM OCR Failed:', e)
+      return `OCR Error: ${e.message}`
+    }
+  })
+
+  ipcMain.handle('ai:text-chat', async (_, messages: any[]) => {
+    const settings = await getSettings()
+    const config = settings.ai.text
+    if (!config.url || !config.apiKey) {
+      throw new Error('Text AI Settings missing (URL or API Key)')
+    }
+
+    try {
+      const response = await fetch(`${config.url}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`
+        },
+        body: JSON.stringify({
+          model: config.modelName || 'gpt-4o',
+          messages: messages
+        })
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`API Error: ${response.status} - ${errorText}`)
+      }
+
+      const data: any = await response.json()
+      return data.choices?.[0]?.message?.content || 'No response.'
+    } catch (e: any) {
+      console.error('Text Chat Failed:', e)
+      throw new Error(`Chat Error: ${e.message}`)
+    }
+  })
+
+  ipcMain.handle('ai:asr-transcribe', async (_, videoPath: string) => {
+    const settings = await getSettings()
+    const config = settings.ai.asr
+    if (!config.localModelPath) {
+      throw new Error('ASR Model path missing in Settings > AI Models')
+    }
+
+    try {
+      const cleanPath = videoPath.replace('atom://', '')
+      const fullVideoPath = validatePath(cleanPath)
+      const audioPath = fullVideoPath.replace(/\.[^/.]+$/, '') + '_temp.wav'
+
+      const { exec } = require('child_process')
+      const util = require('util')
+      const execPromise = util.promisify(exec)
+
+      // 1. Extract audio
+      try {
+        await execPromise(
+          `ffmpeg -i "${fullVideoPath}" -ar 16000 -ac 1 -c:a pcm_s16le "${audioPath}" -y`
+        )
+      } catch (err: any) {
+        throw new Error('FFmpeg failed or not found. Please install FFmpeg to use ASR features.')
+      }
+
+      // 2. Transcribe
+      // Defaulting to a common CLI pattern. Customize if needed.
+      const { stdout } = await execPromise(
+        `"${config.localModelPath}" -f "${audioPath}" --no-timestamps`
+      )
+
+      // Cleanup
+      await fs.unlink(audioPath).catch(() => { })
+
+      return stdout || 'No speech detected.'
+    } catch (e: any) {
+      console.error('ASR Transcription Failed:', e)
+      return `Transcription Error: ${e.message}`
+    }
+  })
+
+  ipcMain.on('window:close', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close()
+  })
+
+  ipcMain.on('window:minimize', (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize()
+  })
+
+  ipcMain.on('window:toggle-topmost', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win) {
+      const current = win.isAlwaysOnTop()
+      win.setAlwaysOnTop(!current)
+    }
+  })
+
+  ipcMain.handle('window:is-topmost', (event) => {
+    return BrowserWindow.fromWebContents(event.sender)?.isAlwaysOnTop() || false
+  })
+
+  // --- Tagging System ---
+  ipcMain.handle('tags:get', async () => {
+    await loadTagsCache()
+    return tagsCache || {}
+  })
+
+  ipcMain.handle('tags:update', async (_, mapping: Record<string, string[]>) => {
+    tagsCache = mapping
+    scheduleTagsSave()
+    return true
+  })
+
+  ipcMain.handle('fs:show-in-folder', (_, path) => {
+    shell.showItemInFolder(path)
+  })
+
+  ipcMain.handle('fs:import-file', async (event, targetDir: 'Library' | 'Notes') => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: any = { properties: ['openFile', 'multiSelections'] }
+
+    const { canceled, filePaths } = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (canceled) return false
+
+    const destDir = targetDir === 'Library' ? getLibraryPath() : getNotesPath()
+    try {
+      await fs.access(destDir)
+    } catch {
+      await fs.mkdir(destDir, { recursive: true })
+    }
+
+    for (const filePath of filePaths) {
+      const fileName = require('path').basename(filePath)
+      const destPath = join(destDir, fileName)
+      await fs.copyFile(filePath, destPath)
+    }
+    return true
+  })
+
+  ipcMain.handle('media:clip-url', async (_, url: string) => {
+    let clipWindow: BrowserWindow | null = null
+    try {
+      clipWindow = new BrowserWindow({
+        show: false,
+        width: 1024,
+        height: 768,
+        webPreferences: {
+          sandbox: true,
+          offscreen: true, // Render in memory
+          contextIsolation: true
+        }
+      })
+
+      // Load URL
+      await clipWindow.loadURL(url)
+
+      // Extract content via script
+      const data = await clipWindow.webContents.executeJavaScript(`
+        (function() {
+          const main = document.querySelector('article, main, #content, .content, #main') || document.body;
+          if (!main) return { title: document.title, html: '' };
+          
+          // Clone to avoid modifying the page visually (though it's hidden)
+          const clone = main.cloneNode(true);
+          
+          // Remove noise
+          const noise = clone.querySelectorAll('nav, footer, script, style, noscript, iframe, .ads, .sidebar');
+          noise.forEach((el) => el.remove());
+
+          return {
+            title: document.title,
+            html: clone.innerHTML
+          }
+        })()
+      `)
+
+      const turndown = new TurndownService({
+        headingStyle: 'atx',
+        codeBlockStyle: 'fenced'
+      })
+
+      const markdown = turndown.turndown(data.html)
+
+      return {
+        title: data.title,
+        content: markdown,
+        url: url
+      }
+    } catch (e: any) {
+      console.error('Clipping failed:', e)
+      throw new Error(`Failed to clip URL: ${e.message}`)
+    } finally {
+      if (clipWindow) {
+        clipWindow.destroy() // destroy instead of close for cleaner exit
+      }
+    }
+  })
+
+
+
+  // --- Window Management ---
+
+  // Init
+  flowWindow = createFlowWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) flowWindow = createFlowWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    // Keep running
+  }
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+})

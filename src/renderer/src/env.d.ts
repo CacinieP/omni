@@ -1,0 +1,47 @@
+/// <reference types="vite/client" />
+
+declare global {
+  interface Window {
+    api: {
+      openVault: () => void
+      openLens: () => void
+      getScreenSources: () => Promise<{ id: string; name: string; thumbnail: string }[]>
+      getFiles: (dir: string) => Promise<{ name: string; isDirectory: boolean; path: string }[]>
+      readFile: (path: string) => Promise<string>
+      writeFile: (path: string, content: string) => Promise<boolean>
+      writeBuffer: (path: string, buffer: ArrayBuffer) => Promise<boolean>
+      renameFile: (oldPath: string, newPath: string) => Promise<boolean>
+      deleteFile: (path: string) => Promise<boolean>
+      openEditor: () => void
+      pomodoroGetSettings: () => Promise<any>
+      pomodoroUpdateSettings: (settings: any) => Promise<boolean>
+      aiGetSettings: () => Promise<any>
+      aiUpdateSettings: (settings: any) => Promise<boolean>
+      aiVlmOCR: (filePath: string) => Promise<string>
+      aiAsrTranscribe: (videoPath: string) => Promise<string>
+      windowClose: () => void
+      windowMinimize: () => void
+      windowToggleTopmost: () => void
+      windowIsTopmost: () => Promise<boolean>
+      clipUrl: (url: string) => Promise<{ title: string; content: string; url: string }>
+      tagsGet: () => Promise<Record<string, string[]>>
+      tagsUpdate: (mapping: Record<string, string[]>) => Promise<boolean>
+      showItemInFolder: (path: string) => Promise<void>
+      importFile: (targetDir: 'Library' | 'Notes') => Promise<boolean>
+      appGetRoot: () => Promise<string>
+      appPickRoot: () => Promise<string | false>
+    }
+    electron: {
+      process: {
+        versions: {
+          electron: string
+          chrome: string
+          node: string
+          [key: string]: string
+        }
+      }
+    }
+  }
+}
+
+export { }

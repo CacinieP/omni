@@ -1,0 +1,182 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Omini Business Design System - Light Mode */
+    --background: 0 0% 93%;
+    /* #EDEDED - Marble White background */
+    --foreground: 0 0% 7%;
+    /* #121212 - Matte Black text */
+
+    --card: 0 0% 98%;
+    --card-foreground: 0 0% 7%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 7%;
+
+    --primary: 28 35% 55%;
+    /* #B08968 - Antique Bronze */
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 0 0% 85%;
+    --secondary-foreground: 0 0% 7%;
+
+    --muted: 0 0% 88%;
+    --muted-foreground: 0 0% 35%;
+
+    --accent: 28 35% 55%;
+    --accent-foreground: 0 0% 7%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 0 0% 80%;
+    --input: 0 0% 85%;
+    --ring: 28 35% 55%;
+
+    --radius: 0.75rem;
+
+    /* Omini Palette Globals */
+    --matte-black: #121212;
+    --dark-carbon: #2c2c2c;
+    --antique-bronze: #b08968;
+    --marble-white: #ededed;
+  }
+
+  .dark {
+    /* Omini Business Design System - Dark Mode */
+    --background: 0 0% 17%;
+    /* #2C2C2C - Dark Carbon (Seamless background) */
+    --foreground: 0 0% 93%;
+    /* #EDEDED - Marble White */
+
+    --card: 0 0% 17%;
+    /* #2C2C2C - Dark Carbon */
+    --card-foreground: 0 0% 93%;
+
+    --popover: 0 0% 12%;
+    --popover-foreground: 0 0% 93%;
+
+    --primary: 28 35% 55%;
+    /* #B08968 - Antique Bronze */
+    --primary-foreground: 0 0% 7%;
+
+    --secondary: 0 0% 17%;
+    --secondary-foreground: 0 0% 93%;
+
+    --muted: 0 0% 20%;
+    --muted-foreground: 0 0% 65%;
+
+    --accent: 28 35% 55%;
+    --accent-foreground: 0 0% 93%;
+
+    --border: 0 0% 25%;
+    --input: 0 0% 20%;
+    --ring: 28 35% 55%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+    transition:
+      background-color 0.3s ease,
+      border-color 0.3s ease,
+      color 0.2s ease;
+  }
+
+  html,
+  body,
+  #root {
+    @apply h-full overflow-hidden bg-transparent text-foreground;
+    font-family:
+      'Inter',
+      system-ui,
+      -apple-system,
+      sans-serif;
+  }
+
+  ::selection {
+    background-color: var(--antique-bronze);
+    color: var(--matte-black);
+  }
+}
+
+/* TipTap & Prose Customization */
+.prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--antique-bronze);
+  --tw-prose-links: var(--antique-bronze);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--antique-bronze);
+  --tw-prose-bullets: var(--antique-bronze);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--antique-bronze);
+  --tw-prose-quote-borders: var(--antique-bronze);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--marble-white);
+  --tw-prose-pre-bg: var(--dark-carbon);
+}
+
+/* Professional Syntax Highlighting (Bronze Themed) */
+pre {
+  background: var(--matte-black);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #6e6e6e;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag {
+  color: #b08968;
+  font-weight: bold;
+}
+
+.hljs-string,
+.hljs-symbol,
+.hljs-bullet {
+  color: #9a7b5c;
+}
+
+.hljs-title,
+.hljs-section {
+  color: #d4b483;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-type {
+  color: #c0a080;
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attribute {
+  color: #ededed;
+}
+
+/* Custom Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--dark-carbon);
+  border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--antique-bronze);
+}

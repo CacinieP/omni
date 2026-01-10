@@ -1,0 +1,52 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { electronAPI } from '@electron-toolkit/preload'
+
+const api = {
+  openEditor: () => ipcRenderer.send('window:open-editor'),
+  openVault: () => ipcRenderer.send('window:open-vault'),
+  openLens: () => ipcRenderer.send('window:open-lens'),
+  getScreenSources: () => ipcRenderer.invoke('media:get-sources'),
+  getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir),
+  readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),
+  writeFile: (path: string, content: string) => ipcRenderer.invoke('fs:write-file', path, content),
+  writeBuffer: (path: string, buffer: ArrayBuffer) =>
+    ipcRenderer.invoke('fs:write-buffer', path, buffer),
+  renameFile: (oldPath: string, newPath: string) =>
+    ipcRenderer.invoke('fs:rename-file', oldPath, newPath),
+  deleteFile: (path: string) => ipcRenderer.invoke('fs:delete-file', path),
+  showItemInFolder: (path: string) => ipcRenderer.invoke('fs:show-in-folder', path),
+  importFile: (targetDir: 'Library' | 'Notes') => ipcRenderer.invoke('fs:import-file', targetDir),
+  pomodoroGetSettings: () => ipcRenderer.invoke('pomodoro:get-settings'),
+  pomodoroUpdateSettings: (settings: any) =>
+    ipcRenderer.invoke('pomodoro:update-settings', settings),
+  aiGetSettings: () => ipcRenderer.invoke('ai:get-settings'),
+  aiUpdateSettings: (settings: any) => ipcRenderer.invoke('ai:update-settings', settings),
+  aiVlmOCR: (filePath: string) => ipcRenderer.invoke('ai:vlm-ocr', filePath),
+  aiAsrTranscribe: (videoPath: string) => ipcRenderer.invoke('ai:asr-transcribe', videoPath),
+  aiTextChat: (messages: any[]) => ipcRenderer.invoke('ai:text-chat', messages),
+  windowClose: () => ipcRenderer.send('window:close'),
+  windowMinimize: () => ipcRenderer.send('window:minimize'),
+  windowToggleTopmost: () => ipcRenderer.send('window:toggle-topmost'),
+  windowIsTopmost: () => ipcRenderer.invoke('window:is-topmost'),
+  clipUrl: (url: string) => ipcRenderer.invoke('media:clip-url', url),
+  tagsGet: () => ipcRenderer.invoke('tags:get'),
+  tagsUpdate: (mapping: any) => ipcRenderer.invoke('tags:update', mapping),
+  appGetRoot: () => ipcRenderer.invoke('app:get-root'),
+  appPickRoot: () => ipcRenderer.invoke('app:pick-root')
+}
+
+if (process.contextIsolated) {
+  try {
+    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('api', api)
+  } catch (error) {
+    console.error(error)
+  }
+} else {
+  // @ts-ignore (define in dts)
+  window.electron = electronAPI
+  // @ts-ignore (define in dts)
+  window.api = api
+}
+
+export type IApi = typeof api

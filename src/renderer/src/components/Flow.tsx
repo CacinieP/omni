@@ -1,0 +1,971 @@
+import React, { useState, useEffect } from 'react'
+import {
+  Search,
+  Clock,
+  FileText,
+  Film,
+  CheckCircle2,
+  Settings,
+  ChevronLeft,
+  X,
+  Minus,
+  Pin,
+  PinOff,
+  Sun,
+  Moon,
+  FolderOpen,
+  Trash2,
+  Upload,
+  Video,
+  ImageIcon,
+  Edit,
+  PanelLeft,
+  PanelRight
+} from 'lucide-react'
+import { cn } from '../lib/utils'
+
+function Flow(): React.JSX.Element {
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [query, setQuery] = useState('')
+  const [timer, setTimer] = useState(25 * 60)
+  const [isTimerRunning, setIsTimerRunning] = useState(false)
+  const [timerSetup, setTimerSetup] = useState({ show: false, task: 'Focus Task', duration: 25 })
+  const [startTime, setStartTime] = useState<number | null>(null)
+  const [reviewMode, setReviewMode] = useState<{ show: boolean; task: string; duration: number }>({
+    show: false,
+    task: '',
+    duration: 0
+  })
+  const [habitNotes, setHabitNotes] = useState('')
+
+  // Settings & History State
+  const [showSettings, setShowSettings] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, setHistory] = useState<{ day: string; sessions: any[] }[]>([])
+  const [pomodoroSettings, setPomodoroSettings] = useState({
+    dailyTime: '22:00',
+    weeklyTime: '20:00',
+    weeklyDay: 0,
+    focusGoal: 120
+  })
+  const [aiSettings, setAiSettings] = useState({
+    vlm: { url: '', apiKey: '', modelName: '' },
+    text: { url: '', apiKey: '', modelName: '' },
+    asr: { localModelPath: '' }
+  })
+  const [activeTab, setActiveTab] = useState<'pomodoro' | 'ai' | 'storage'>('pomodoro')
+  const [appRoot, setAppRoot] = useState('')
+  const [isDarkMode, setIsDarkMode] = useState(true)
+  const [isTopmost, setIsTopmost] = useState(false)
+  const [searchResults, setSearchResults] = useState<
+    { name: string; path: string; type: 'note' | 'video' | 'image' }[]
+  >([])
+  const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
+
+  useEffect(() => {
+    const loadSettings = async () => {
+      const pSettings = await window.api.pomodoroGetSettings()
+      if (pSettings) setPomodoroSettings(pSettings)
+      const aSettings = await window.api.aiGetSettings()
+      if (aSettings) setAiSettings(aSettings)
+      const top = await window.api.windowIsTopmost()
+      setIsTopmost(top)
+      const tags = await window.api.tagsGet()
+      setTagsMap(tags)
+    }
+    loadSettings()
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDarkMode)
+  }, [isDarkMode])
+
+  const [allFiles, setAllFiles] = useState<
+    { name: string; path: string; type: 'note' | 'video' | 'image' }[]
+  >([])
+
+  useEffect(() => {
+    const fetchAllFiles = async () => {
+      try {
+        const notes = await window.api.getFiles('Notes')
+        const library = await window.api.getFiles('Library')
+        const inbox = await window.api.getFiles('Inbox')
+
+        const files = [
+          ...notes
+            .filter((f) => f.name.endsWith('.md'))
+            .map((f) => ({ ...f, type: 'note' as const })),
+          ...library
+            .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
+            .map((f) => ({ ...f, type: 'video' as const })),
+          ...library
+            .filter((f) => f.name.match(/\.(png|jpg|jpeg|gif|webp)$/))
+            .map((f) => ({ ...f, type: 'image' as const })),
+          ...inbox
+            .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
+            .map((f) => ({ ...f, type: 'video' as const }))
+        ]
+        setAllFiles(files)
+      } catch (e) {
+        console.error('Failed to load files', e)
+      }
+    }
+    fetchAllFiles()
+  }, []) // Fetch once on mount
+
+  useEffect(() => {
+    if (!query || query.length < 2) {
+      setSearchResults([])
+      return
+    }
+
+    const filtered = allFiles
+      .filter((f) => {
+        const matchesName = f.name.toLowerCase().includes(query.toLowerCase())
+        const itemTags = tagsMap[f.path] || []
+        const matchesTag = itemTags.some((t) => t.toLowerCase().includes(query.toLowerCase()))
+        return matchesName || matchesTag
+      })
+      .slice(0, 10)
+
+    setSearchResults(filtered)
+  }, [query, allFiles, tagsMap])
+
+  const saveSettings = async (updates: Partial<typeof pomodoroSettings>) => {
+    const newSettings = { ...pomodoroSettings, ...updates }
+    setPomodoroSettings(newSettings)
+    await window.api.pomodoroUpdateSettings(newSettings)
+  }
+
+  const saveAiSettings = async (section: keyof typeof aiSettings, updates: any) => {
+    const newSettings = {
+      ...aiSettings,
+      [section]: { ...(aiSettings[section] as any), ...updates }
+    }
+    setAiSettings(newSettings)
+    await window.api.aiUpdateSettings(newSettings)
+  }
+
+  const finishSession = async () => {
+    setIsTimerRunning(false)
+    if (startTime) {
+      const endTime = Date.now()
+      const duration = Math.round((endTime - startTime) / 60000)
+      const currentTask = timerSetup.task
+      await logFocusSession(startTime, endTime, currentTask)
+      await loadHistory()
+      setReviewMode({ show: true, task: currentTask, duration })
+      setStartTime(null)
+    }
+  }
+
+  const loadHistory = async () => {
+    try {
+      const content = await window.api.readFile('Logs/Pomodoro.md')
+      const lines = content.split('\n')
+      const parsed: { day: string; sessions: any[] }[] = []
+      let currentDay: any = null
+      for (const line of lines) {
+        if (line.startsWith('## ')) {
+          currentDay = { day: line.replace('## ', '').trim(), sessions: [] }
+          parsed.push(currentDay)
+        } else if (line.startsWith('| ') && !line.includes('| Start |')) {
+          const parts = line.split('|').map((p) => p.trim())
+          if (parts.length >= 6) {
+            currentDay?.sessions.push({
+              start: parts[1],
+              end: parts[2],
+              task: parts[3],
+              duration: parts[4],
+              review: parts[5]
+            })
+          }
+        }
+      }
+      setHistory(parsed.reverse())
+    } catch (e) {
+      console.error('No history found', e)
+    }
+  }
+
+  useEffect(() => {
+    loadHistory()
+  }, [])
+
+  const stats = React.useMemo(() => {
+    const today = new Date().toISOString().split('T')[0]
+    const todayHistory = history.find((h) => h.day === today)
+    const minutes = todayHistory
+      ? todayHistory.sessions.reduce((acc, s) => acc + parseInt(s.duration.replace('m', '') || '0'), 0)
+      : 0
+    const goal = pomodoroSettings.focusGoal || 120
+    const efficiency = Math.min(Math.round((minutes / goal) * 100), 100)
+    return { minutes, efficiency }
+  }, [history, pomodoroSettings.focusGoal])
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout
+    if (isTimerRunning && timer > 0) {
+      interval = setInterval(() => setTimer((t) => t - 1), 1000)
+    } else if (isTimerRunning && timer === 0) {
+      finishSession()
+    }
+    return () => clearInterval(interval)
+  }, [isTimerRunning, timer])
+
+  // No redundant effect needed if submitReview/finishSession handle it
+
+  const logFocusSession = async (start: number, end: number, task: string, review?: string) => {
+    const startDate = new Date(start)
+    const endDate = new Date(end)
+    const formatClock = (d: Date) =>
+      d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+    const formatDate = (d: Date) => d.toISOString().split('T')[0]
+    const day = formatDate(startDate)
+    const startTimeStr = formatClock(startDate)
+    const endTimeStr = formatClock(endDate)
+    const duration = Math.round((end - start) / 60000)
+    const logPath = 'Logs/Pomodoro.md'
+    let content = ''
+    try {
+      content = await window.api.readFile(logPath)
+    } catch {
+      content = '# Pomodoro Logs\n'
+    }
+    const newEntry = `| ${startTimeStr} | ${endTimeStr} | ${task} | ${duration}m | ${review || '-'} |`
+    const dayHeader = `## ${day}`
+    if (!content.includes(dayHeader)) {
+      content += `\n${dayHeader}\n| Start | End | Event | Duration | Habit Review |\n| :--- | :--- | :--- | :--- | :--- |\n${newEntry}\n`
+    } else {
+      const lines = content.split('\n')
+      const dayLineIndex = lines.findIndex((l) => l.startsWith(dayHeader))
+      let insertIndex = lines.length
+      for (let i = dayLineIndex + 1; i < lines.length; i++) {
+        if (lines[i].startsWith('## ')) {
+          insertIndex = i
+          break
+        }
+      }
+      lines.splice(insertIndex, 0, newEntry)
+      content = lines.join('\n')
+    }
+    await window.api.writeFile(logPath, content)
+  }
+
+  const submitReview = async () => {
+    const logPath = 'Logs/Pomodoro.md'
+    try {
+      const content = await window.api.readFile(logPath)
+      const lines = content.split('\n')
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].includes(`| ${reviewMode.task} | ${reviewMode.duration}m | - |`)) {
+          lines[i] = lines[i].replace(' | - |', ` | ${habitNotes || 'Completed'} |`)
+          break
+        }
+      }
+      await window.api.writeFile(logPath, lines.join('\n'))
+      await loadHistory()
+    } catch (e) {
+      console.error('Failed to update review', e)
+    }
+    setReviewMode({ show: false, task: '', duration: 0 })
+    setHabitNotes('')
+  }
+
+  const toggleTimer = () => {
+    if (isTimerRunning) finishSession()
+    else setTimerSetup({ ...timerSetup, show: true })
+  }
+
+  const startCustomTimer = () => {
+    setTimer(timerSetup.duration * 60)
+    setIsTimerRunning(true)
+    setStartTime(Date.now())
+    setTimerSetup({ ...timerSetup, show: false })
+  }
+
+  const formatTime = (seconds: number) => {
+    const m = Math.floor(seconds / 60)
+    const s = seconds % 60
+    return `${m}:${s.toString().padStart(2, '0')}`
+  }
+
+  const toggleTopmost = () => {
+    window.api.windowToggleTopmost()
+    setIsTopmost(!isTopmost)
+  }
+
+  const openEditor = () => window.api.openEditor()
+  const openVault = () => window.api.openVault()
+
+  const handleRename = async (path: string) => {
+    const newName = prompt('Enter new name:', path.split('/').pop()?.split('.')[0] || '')
+    if (newName) {
+      await window.api.renameFile(path, newName)
+      setQuery(query) // Refresh search results
+    }
+  }
+
+  const handleDelete = async (path: string) => {
+    if (confirm('Are you sure you want to delete this file?')) {
+      await window.api.deleteFile(path)
+
+      // Clean up tags
+      if (tagsMap[path]) {
+        const newMap = { ...tagsMap }
+        delete newMap[path]
+        setTagsMap(newMap)
+        await window.api.tagsUpdate(newMap)
+      }
+
+      setQuery(query) // Refresh search results
+    }
+  }
+
+  return (
+    <div className="h-screen w-full flex items-center justify-center cursor-default select-none transition-colors duration-500 bg-transparent text-foreground overflow-hidden p-6 relative">
+      <div className="w-full h-full bg-card border border-border/50 rounded-[2.5rem] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] overflow-hidden flex font-sans relative">
+
+        {/* Sidebar Toggle */}
+        <button
+          onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          className={cn(
+            "absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform",
+            isSidebarCollapsed ? "left-4 translate-x-0" : "left-[320px] -translate-x-1/2"
+          )}
+        >
+          {isSidebarCollapsed ? <PanelRight className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+        </button>
+
+        {/* Sidebar Explorer */}
+        <div
+          className={cn(
+            "border-r border-border/30 flex flex-col bg-muted/20 backdrop-blur-md relative drag shrink-0 transition-all duration-300 ease-in-out",
+            isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
+          )}
+        >
+          {/* Sidebar Header */}
+          <div className="flex border-b border-border/30 px-6 py-8 items-center justify-between no-drag">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-primary/20 rounded-xl flex items-center justify-center text-primary shadow-lg shadow-primary/10">
+                <Settings className="w-6 h-6" />
+              </div>
+              <div>
+                <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80">
+                  Navigator
+                </span>
+                <div className="text-[10px] text-muted-foreground font-bold">Omini Core</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => window.api.showItemInFolder('')}
+                className="p-2.5 bg-muted/50 hover:bg-primary hover:text-white text-muted-foreground rounded-xl transition-all active:scale-95"
+                title="Open Root Folder"
+              >
+                <FolderOpen className="w-5 h-5" />
+              </button>
+              <button
+                onClick={() => {
+                  setShowSettings(!showSettings)
+                  setShowHistory(false)
+                }}
+                className={cn(
+                  "p-2.5 rounded-xl transition-all active:scale-95",
+                  showSettings ? "bg-primary text-white" : "bg-muted/50 text-muted-foreground hover:text-primary"
+                )}
+                title="System Settings"
+              >
+                <Settings className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Access in Sidebar */}
+          <div className="p-4 space-y-2 no-drag flex-1 overflow-auto custom-scrollbar">
+            <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4 px-2">
+              Core Systems
+            </div>
+            <button
+              onClick={() => {
+                setShowHistory(!showHistory)
+                setShowSettings(false)
+              }}
+              className={cn(
+                'w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all active:scale-[0.98]',
+                showHistory
+                  ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/20'
+                  : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+              )}
+            >
+              <Clock className="w-4 h-4" />
+              <span className="text-sm font-bold uppercase tracking-wider">Focus history</span>
+            </button>
+            <button
+              onClick={openEditor}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-all active:scale-[0.98]"
+            >
+              <FileText className="w-4 h-4" />
+              <span className="text-sm font-bold uppercase tracking-wider">Open Editor</span>
+            </button>
+            <button
+              onClick={openVault}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-all active:scale-[0.98]"
+            >
+              <Film className="w-4 h-4" />
+              <span className="text-sm font-bold uppercase tracking-wider">Open Vault</span>
+            </button>
+
+            <div className="h-px bg-border/20 my-4 mx-2" />
+
+            <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2 px-2">
+              Recent Activity
+            </div>
+            {allFiles.slice(0, 5).map((file) => (
+              <div key={file.path} className="flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group">
+                <div className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground">
+                  {file.type === 'note' ? <FileText className="w-3 h-3" /> : file.type === 'video' ? <Film className="w-3 h-3" /> : <ImageIcon className="w-3 h-3" />}
+                </div>
+                <span className="text-[10px] font-bold truncate flex-1">{file.name}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Sidebar Footer */}
+          <div className="p-4 border-t border-border/30 no-drag">
+            <button
+              onClick={() => setIsDarkMode(!isDarkMode)}
+              className="w-full flex items-center justify-between px-4 py-2 bg-muted/30 hover:bg-muted/50 rounded-xl transition-all text-[10px] font-bold uppercase tracking-widest"
+            >
+              <span>Theme Mode</span>
+              {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Main Stage */}
+        <div className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative">
+          {/* Top System Bar */}
+          <div className="min-h-[3rem] border-b border-border/10 flex flex-wrap items-center justify-between px-8 py-2 bg-muted/30 backdrop-blur-md drag shrink-0 gap-y-2">
+            <div className="flex items-center gap-3">
+              <div className="relative">
+                <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                <div className="absolute inset-0 w-2 h-2 rounded-full bg-primary animate-ping opacity-20" />
+              </div>
+              <span className="text-[9px] font-black uppercase tracking-[0.5em] text-muted-foreground/60 select-none">
+                Omini Core Hub
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 no-drag">
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={toggleTopmost}
+                  className={cn(
+                    'p-1.5 rounded-lg border border-border/20 transition-all hover:bg-muted shadow-sm',
+                    isTopmost ? 'text-primary bg-primary/10 border-primary' : 'text-muted-foreground'
+                  )}
+                  title={isTopmost ? 'Unpin Window' : 'Pin to Top'}
+                >
+                  {isTopmost ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  onClick={() => window.api.windowMinimize()}
+                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-muted transition-all shadow-sm"
+                  title="Minimize"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => window.api.windowClose()}
+                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
+                  title="Close Omini"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Search / Command Bar */}
+          <div className="flex items-center px-8 py-6 border-b border-border/30 drag shrink-0 bg-card/50 backdrop-blur-xl gap-4">
+            {/* Import Button */}
+            <button
+              onClick={async () => {
+                const success = await window.api.importFile('Library')
+                if (success) setQuery(query)
+              }}
+              className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95"
+              title="Import to Vault"
+            >
+              <Upload className="w-5 h-5" />
+            </button>
+
+            <div title="Omni Search Engaged">
+              <Search className="w-6 h-6 text-primary mr-4 opacity-80" />
+            </div>
+            <input
+              autoFocus
+              className="flex-1 bg-transparent border-none outline-none text-2xl font-light tracking-tighter placeholder-muted-foreground/20 transition-all focus:placeholder-transparent no-drag"
+              placeholder="Command Omini..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+
+          {/* Search Results */}
+          {query.length > 1 && searchResults.length > 0 && (
+            <div className="mx-6 mt-4 p-4 rounded-3xl bg-card border border-border/50 shadow-2xl animate-in fade-in slide-in-from-top-2 max-h-[300px] overflow-auto custom-scrollbar relative z-30 no-drag">
+              <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3 px-2 flex justify-between">
+                <span>Global Search Protocol</span>
+                <span>{searchResults.length} Results</span>
+              </div>
+              <div className="space-y-2">
+                {searchResults.map((result) => (
+                  <div
+                    key={result.path}
+                    className="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-muted/50 transition-all text-left group border border-transparent hover:border-border/30 pr-2"
+                  >
+                    <button
+                      onClick={() => {
+                        if (result.type === 'note') {
+                          window.api.openEditor()
+                        } else {
+                          window.api.openVault()
+                        }
+                      }}
+                      className="flex items-center gap-3 flex-1 min-w-0"
+                    >
+                      <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
+                        {result.type === 'note' ? (
+                          <FileText className="w-4 h-4" />
+                        ) : result.type === 'video' ? (
+                          <Video className="w-4 h-4" />
+                        ) : (
+                          <ImageIcon className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="font-bold text-sm truncate">{result.name}</div>
+                        <div className="flex flex-wrap gap-1 mt-0.5">
+                          {(tagsMap[result.path] || []).map((t) => (
+                            <span key={t} className="text-[8px] px-1 py-px bg-primary/10 text-primary rounded uppercase font-bold tracking-wider">
+                              {t}
+                            </span>
+                          ))}
+                          <div className="text-[10px] text-muted-foreground truncate opacity-50">
+                            {result.path}
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={() => handleRename(result.path)}
+                        className="p-1.5 hover:bg-background hover:text-foreground rounded-lg text-muted-foreground transition-colors"
+                        title="Rename"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => window.api.showItemInFolder(result.path)}
+                        className="p-1.5 hover:bg-background hover:text-foreground rounded-lg text-muted-foreground transition-colors"
+                        title="Show in Folder"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(result.path)}
+                        className="p-1.5 hover:bg-red-500/10 hover:text-red-500 rounded-lg text-muted-foreground transition-colors"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Panels Container */}
+          <div className="flex-1 overflow-hidden flex flex-col no-drag">
+            {/* History Panel */}
+            {showHistory && (
+              <div className="p-6 bg-card/50 border-b border-border animate-in slide-in-from-right-4 duration-300 max-h-[400px] overflow-auto custom-scrollbar">
+                <div className="flex items-center gap-2 mb-6 bg-card/50 backdrop-blur sticky top-0 z-10 py-1">
+                  <button
+                    onClick={() => setShowHistory(false)}
+                    className="p-1 hover:bg-muted rounded text-muted-foreground transition-colors"
+                    title="Back to Hub"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-primary">
+                    Focus History
+                  </h3>
+                </div>
+                {history.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground text-sm italic">
+                    No sessions recorded yet.
+                  </div>
+                ) : (
+                  <div className="space-y-8">
+                    {history.map((dayBlock) => (
+                      <div key={dayBlock.day} className="space-y-3">
+                        <div className="text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em] border-b border-border pb-1">
+                          {dayBlock.day}
+                        </div>
+                        <div className="space-y-2">
+                          {dayBlock.sessions.map((s, i) => (
+                            <div
+                              key={i}
+                              className="flex items-center justify-between text-xs p-2 rounded bg-muted/30 border border-border/50 group hover:border-primary/30 transition-colors"
+                              title={`Task: ${s.task}`}
+                            >
+                              <div className="flex-1 min-w-0 pr-4">
+                                <div className="flex items-center gap-2 mb-0.5">
+                                  <span className="font-bold text-foreground truncate">{s.task}</span>
+                                  <span className="text-[10px] text-muted-foreground shrink-0">
+                                    {s.start} - {s.end}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-muted-foreground truncate italic">
+                                  {s.review !== '-' ? s.review : 'No review notes'}
+                                </div>
+                              </div>
+                              <div className="text-[10px] font-mono text-primary bg-primary/10 px-1.5 py-0.5 rounded shrink-0">
+                                {s.duration}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Settings Panel */}
+            {showSettings && (
+              <div className="p-6 bg-card/50 border-b border-border animate-in slide-in-from-right-4 duration-300 max-h-[450px] overflow-auto custom-scrollbar">
+                <div className="flex items-center gap-6 mb-8 border-b border-border pb-2">
+                  <button
+                    onClick={() => setShowSettings(false)}
+                    className="p-1 hover:bg-muted rounded text-muted-foreground transition-colors"
+                    title="Back to Hub"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('pomodoro')}
+                    className={cn(
+                      'text-xs font-bold uppercase tracking-wider pb-2 transition-all',
+                      activeTab === 'pomodoro'
+                        ? 'text-primary border-b-2 border-primary'
+                        : 'text-muted-foreground'
+                    )}
+                    title="Focus Timing Settings"
+                  >
+                    Pomodoro
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('ai')}
+                    className={cn(
+                      'text-xs font-bold uppercase tracking-wider pb-2 transition-all',
+                      activeTab === 'ai'
+                        ? 'text-primary border-b-2 border-primary'
+                        : 'text-muted-foreground'
+                    )}
+                    title="Intelligence Engine Settings"
+                  >
+                    AI Models
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('storage')}
+                    className={cn(
+                      'text-xs font-bold uppercase tracking-wider pb-2 transition-all',
+                      activeTab === 'storage'
+                        ? 'text-primary border-b-2 border-primary'
+                        : 'text-muted-foreground'
+                    )}
+                    title="Storage Location Settings"
+                  >
+                    Storage
+                  </button>
+                </div>
+                {activeTab === 'pomodoro' ? (
+                  <div className="grid grid-cols-2 gap-8 animate-in fade-in">
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Daily Summary Time
+                      </label>
+                      <input
+                        type="time"
+                        title="Select time for daily focus report"
+                        className="bg-input border border-border rounded px-3 py-2 text-sm w-full outline-none focus:border-primary/50"
+                        value={pomodoroSettings.dailyTime}
+                        onChange={(e) => saveSettings({ dailyTime: e.target.value })}
+                      />
+                      <p className="text-[10px] text-muted-foreground leading-relaxed">
+                        System will prepare your daily intelligence summary at this time.
+                      </p>
+                    </div>
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Daily Focus Goal (Minutes)
+                      </label>
+                      <input
+                        type="number"
+                        title="Set your daily focus target in minutes"
+                        className="bg-input border border-border rounded px-3 py-2 text-sm w-full outline-none focus:border-primary/50"
+                        value={pomodoroSettings.focusGoal || 120}
+                        onChange={(e) => saveSettings({ focusGoal: parseInt(e.target.value) || 0 })}
+                      />
+                    </div>
+                  </div>
+                ) : activeTab === 'storage' ? (
+                  <div className="space-y-6 animate-in fade-in">
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Data Location
+                      </label>
+                      <div className="bg-input border border-border rounded px-3 py-2 text-sm w-full break-all font-mono text-muted-foreground">
+                        {appRoot || 'Loading...'}
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">
+                        This is where your MyDigitalLife library and notes are stored. Moving this will update the monitored location.
+                        Existing files should be moved manually if desired.
+                      </p>
+                      <button
+                        onClick={async () => {
+                          const newRoot = await window.api.appPickRoot()
+                          if (newRoot) setAppRoot(newRoot)
+                        }}
+                        className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded hover:bg-primary/90 transition-colors"
+                      >
+                        Change Location
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-6 animate-in fade-in">
+                    <div className="grid grid-cols-2 gap-6">
+                      <div className="space-y-3">
+                        <label className="text-[10px] font-bold text-muted-foreground uppercase">
+                          VLM (OCR/Vision)
+                        </label>
+                        <input
+                          placeholder="Endpoint URL"
+                          title="AI Service URL"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.vlm.url}
+                          onChange={(e) => saveAiSettings('vlm', { url: e.target.value })}
+                        />
+                        <input
+                          placeholder="API Key"
+                          title="AI Authorization Key"
+                          type="password"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.vlm.apiKey}
+                          onChange={(e) => saveAiSettings('vlm', { apiKey: e.target.value })}
+                        />
+                        <input
+                          placeholder="Model Name (e.g. gpt-4o)"
+                          title="Vision Model Identifier"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.vlm.modelName}
+                          onChange={(e) => saveAiSettings('vlm', { modelName: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-3">
+                        <label className="text-[10px] font-bold text-muted-foreground uppercase">
+                          General Intelligence
+                        </label>
+                        <input
+                          placeholder="Endpoint URL"
+                          title="General Chat API Hook"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.text.url}
+                          onChange={(e) => saveAiSettings('text', { url: e.target.value })}
+                        />
+                        <input
+                          placeholder="API Key"
+                          title="General Chat Key"
+                          type="password"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.text.apiKey}
+                          onChange={(e) => saveAiSettings('text', { apiKey: e.target.value })}
+                        />
+                        <input
+                          placeholder="Model Name"
+                          title="Text Model Identifier"
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                          value={aiSettings.text.modelName}
+                          onChange={(e) => saveAiSettings('text', { modelName: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    <div className="pt-4 border-t border-border">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase">
+                        ASR (Whisper Engine Path)
+                      </label>
+                      <input
+                        placeholder="Absolute path to whisper.cpp executable"
+                        title="Local Transcription Link"
+                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
+                        value={aiSettings.asr.localModelPath}
+                        onChange={(e) => saveAiSettings('asr', { localModelPath: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Review Mode Overlay */}
+            {reviewMode.show && (
+              <div className="p-6 bg-primary/10 border-b border-primary/30 animate-in fade-in slide-in-from-top-4 duration-300">
+                <div className="flex items-center gap-3 mb-4">
+                  <CheckCircle2 className="w-6 h-6 text-green-400" />
+                  <div>
+                    <h3 className="text-lg font-bold">Session Complete!</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Focused on <span className="text-foreground">{reviewMode.task}</span> for{' '}
+                      {reviewMode.duration} mins.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase">
+                    Session Reflection
+                  </label>
+                  <textarea
+                    title="Briefly describe what you achieved"
+                    className="w-full bg-input border border-border rounded-lg p-3 text-sm text-foreground outline-none h-20 resize-none font-sans leading-relaxed focus:border-primary/50"
+                    placeholder="Notes for your future self..."
+                    value={habitNotes}
+                    onChange={(e) => setHabitNotes(e.target.value)}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      onClick={() => setReviewMode({ show: false, task: '', duration: 0 })}
+                      className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+                      title="Discard Reflection"
+                    >
+                      Skip
+                    </button>
+                    <button
+                      onClick={submitReview}
+                      className="px-6 py-2 text-sm bg-primary text-primary-foreground rounded-xl shadow-lg shadow-primary/20 hover:scale-105 active:scale-95 transition-all"
+                      title="Commit to History"
+                    >
+                      Save Analysis
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Content Area */}
+            <div className="flex-1 overflow-auto custom-scrollbar p-6 space-y-3">
+
+              {/* Focus Card */}
+              <div
+                className={cn(
+                  'group flex items-center gap-6 p-6 rounded-[2.5rem] border border-border/50 hover:border-primary/50 cursor-pointer transition-all duration-300',
+                  isTimerRunning
+                    ? 'bg-primary text-primary-foreground shadow-2xl shadow-primary/20'
+                    : 'bg-muted/30 hover:bg-muted/50'
+                )}
+                onClick={toggleTimer}
+                title={isTimerRunning ? 'Terminate Focus Session' : 'Initialize Focus Mode'}
+              >
+                <div className="w-20 h-20 rounded-[2rem] bg-card flex items-center justify-center text-primary group-hover:scale-110 transition-transform shadow-xl">
+                  {isTimerRunning ? <CheckCircle2 className="w-10 h-10" /> : <Clock className="w-10 h-10" />}
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-2xl font-black uppercase tracking-widest leading-none mb-2">
+                    {isTimerRunning ? timerSetup.task : 'System Focus Hub'}
+                  </h3>
+                  <div className="flex items-center gap-4">
+                    <span className="text-4xl font-light tracking-tighter tabular-nums opacity-90">
+                      {formatTime(timer)}
+                    </span>
+                    <div className="h-4 w-px bg-current opacity-30" />
+                    <span className="text-[10px] font-black uppercase tracking-[0.3em] opacity-60">
+                      {isTimerRunning ? 'Session Engaged' : 'Operational Status: Ready'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stats Overlay */}
+              <div className="grid grid-cols-2 gap-4 mt-8">
+                <div className="p-6 bg-card border border-border/50 rounded-[2rem] hover:border-primary/30 transition-all">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-1">
+                    Daily Efficiency
+                  </div>
+                  <div className="text-3xl font-light tracking-tighter">{stats.efficiency}%</div>
+                </div>
+                <div className="p-6 bg-card border border-border/50 rounded-[2rem] hover:border-primary/30 transition-all">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-1">
+                    Focused Today
+                  </div>
+                  <div className="text-3xl font-light tracking-tighter">{(stats.minutes / 60).toFixed(1)}h</div>
+                </div>
+              </div>
+
+              {/* Timer Setup Modal Override */}
+              {timerSetup.show && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-matte-black/60 backdrop-blur-md p-6">
+                  <div className="w-full max-w-md bg-card border border-border/50 rounded-[2.5rem] shadow-2xl p-8 animate-in zoom-in-95">
+                    <h3 className="text-xl font-black uppercase tracking-widest mb-6">Initialize Focus</h3>
+                    <div className="space-y-6">
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Task Identifier</label>
+                        <input
+                          className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
+                          placeholder="What are we focusing on?"
+                          value={timerSetup.task}
+                          onChange={(e) => setTimerSetup({ ...timerSetup, task: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Duration (Minutes)</label>
+                        <input
+                          type="number"
+                          className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
+                          value={timerSetup.duration}
+                          onChange={(e) => setTimerSetup({ ...timerSetup, duration: parseInt(e.target.value) })}
+                        />
+                      </div>
+                      <div className="flex gap-4 pt-4">
+                        <button
+                          onClick={() => setTimerSetup({ ...timerSetup, show: false })}
+                          className="flex-1 py-4 text-xs font-black uppercase tracking-widest text-muted-foreground hover:text-foreground transition-all"
+                        >
+                          Abort
+                        </button>
+                        <button
+                          onClick={startCustomTimer}
+                          className="flex-1 py-4 bg-primary text-primary-foreground text-xs font-black uppercase tracking-widest rounded-2xl shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 transition-all"
+                        >
+                          Engage
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <style>{`.bg-matte-black { background-color: #121212; } .animate-bounce-slow { animation: bounce 3s infinite; } .drag { -webkit-app-region: drag; } .no-drag { -webkit-app-region: no-drag; }`}</style>
+    </div>
+  )
+}
+
+export default Flow
