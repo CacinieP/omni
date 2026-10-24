@@ -164,7 +164,10 @@ function createFlowWindow(): BrowserWindow {
     height: 600,
     show: false,
     frame: false,
-    transparent: true,
+    // Opaque on purpose: transparent windows are not resizable (electron docs)
+    // and their composite layer breaks -webkit-app-region drag hit-testing.
+    transparent: false,
+    backgroundColor: '#121212',
     resizable: true,
     skipTaskbar: true,
     autoHideMenuBar: true,
@@ -201,7 +204,9 @@ function createEditorWindow(): BrowserWindow {
     height: 800,
     show: false,
     frame: false,
-    transparent: true,
+    // See createFlowWindow: opaque windows keep native move/resize behavior.
+    transparent: false,
+    backgroundColor: '#121212',
     autoHideMenuBar: true,
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
@@ -237,7 +242,9 @@ function createVaultWindow(): BrowserWindow {
     height: 700,
     show: false,
     frame: false,
-    transparent: true,
+    // See createFlowWindow: opaque windows keep native move/resize behavior.
+    transparent: false,
+    backgroundColor: '#121212',
     resizable: true,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),

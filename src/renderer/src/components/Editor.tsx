@@ -371,7 +371,7 @@ function Editor(): React.JSX.Element {
   }, [viewMode])
 
   return (
-    <div className="flex h-screen bg-background text-foreground font-sans rounded-[2.5rem] border border-border/20 shadow-2xl overflow-hidden relative">
+    <div className="flex h-screen bg-background text-foreground font-sans overflow-hidden relative">
       {/* Context Menu */}
       {contextMenu && (
         <div
@@ -419,7 +419,7 @@ function Editor(): React.JSX.Element {
       {/* Sidebar / Asset Navigator */}
       <div
         className={cn(
-          "border-r border-border/30 flex flex-col bg-muted/20 backdrop-blur-md relative drag shrink-0 transition-all duration-300 ease-in-out",
+            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
           isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
         )}
       >
@@ -601,7 +601,7 @@ function Editor(): React.JSX.Element {
           ) : (
             <>
               {/* Professional Toolbar */}
-              <div className="min-h-[4rem] border-b border-border/20 flex flex-wrap items-center justify-between px-6 py-2 shrink-0 bg-background/50 backdrop-blur-md sticky top-0 z-20 drag gap-y-2">
+              <div className="min-h-[4rem] border-b border-border/20 flex flex-wrap items-center justify-between px-6 py-2 shrink-0 bg-background sticky top-0 z-20 drag gap-y-2">
                 <div className="no-drag">
                   {renaming?.path === activeFile.path ? (
                     <input
@@ -768,7 +768,7 @@ function Editor(): React.JSX.Element {
             </>
           )
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground gap-8 animate-in fade-in duration-700 drag relative">
+          <div className="flex-1 flex flex-col items-center justify-center text-muted-foreground gap-8 animate-in fade-in duration-700 relative">
             {/* Global Window Controls (Idle State) */}
             <div className="absolute top-8 right-8 flex items-center gap-1.5 no-drag">
               <button
