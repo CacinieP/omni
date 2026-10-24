@@ -12,11 +12,14 @@ import {
   Notification,
   dialog
 } from 'electron'
-import { join, relative, isAbsolute } from 'path'
+import { join, relative, isAbsolute, dirname, basename } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import fs from 'node:fs/promises'
+import fsSync, { realpathSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 // import { chromium } from 'playwright' // Removed
 import TurndownService from 'turndown'
 import { JSDOM } from 'jsdom'
@@ -40,8 +43,6 @@ let OMNI_ROOT = join(HOME_DIR, 'Desktop', 'Omni', 'MyDigitalLife')
 
 // Load Config
 try {
-  // Use node:fs for synchronous read during startup
-  const fsSync = require('node:fs')
   if (fsSync.existsSync(CONFIG_PATH)) {
     const config = JSON.parse(fsSync.readFileSync(CONFIG_PATH, 'utf-8'))
     if (config.rootPath) {
@@ -87,13 +88,43 @@ const scheduleTagsSave = () => {
 const getLibraryPath = () => join(OMNI_ROOT, 'Library')
 const getNotesPath = () => join(OMNI_ROOT, 'Notes')
 
+function isInsideRoot(fullPath: string): boolean {
+  const rel = relative(OMNI_ROOT, fullPath)
+  if (!(rel.startsWith('..') || isAbsolute(rel))) return true
+  // OMNI_ROOT itself may be reached through a symlink; compare against its
+  // resolved form before rejecting.
+  try {
+    const relReal = relative(realpathSync(OMNI_ROOT), fullPath)
+    return !(relReal.startsWith('..') || isAbsolute(relReal))
+  } catch {
+    return false
+  }
+}
+
 function validatePath(targetPath: string): string {
   const fullPath = join(OMNI_ROOT, targetPath)
-  const rel = relative(OMNI_ROOT, fullPath)
-  if (rel.startsWith('..') || isAbsolute(rel)) {
+  if (!isInsideRoot(fullPath)) {
     throw new Error('Access Denied: Path traversal detected')
   }
-  return fullPath
+  // Resolve symlinks on the deepest existing ancestor so a link inside the
+  // vault cannot reach files outside of it.
+  let current = fullPath
+  const missing: string[] = []
+  for (;;) {
+    try {
+      const resolved = join(realpathSync(current), ...missing)
+      if (!isInsideRoot(resolved)) {
+        throw new Error('Access Denied: Path traversal detected')
+      }
+      return resolved
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      missing.unshift(basename(current))
+      const parent = dirname(current)
+      if (parent === current) return fullPath
+      current = parent
+    }
+  }
 }
 
 function createSplashWindow(): BrowserWindow {
@@ -321,6 +352,19 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
+  app.on('web-contents-created', (_, contents) => {
+    // Pages should never open popup windows; hand http(s) links to the OS browser.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    // The app is hash-routed; a cross-document navigation started by a page is
+    // never wanted (webContents.loadURL is unaffected by this event).
+    contents.on('will-navigate', (event) => {
+      event.preventDefault()
+    })
+  })
+
   // Tray
   tray = new Tray(icon)
   const contextMenu = Menu.buildFromTemplate([
@@ -394,7 +438,7 @@ app.whenReady().then(() => {
     try {
       const fullPath = validatePath(filePath)
       return await fs.readFile(fullPath, 'utf-8')
-    } catch (e) {
+    } catch {
       return ''
     }
   })
@@ -415,8 +459,8 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('fs:rename-file', async (_, oldPath, newPath) => {
-    const fullOld = join(OMNI_ROOT, oldPath)
-    const fullNew = join(OMNI_ROOT, newPath)
+    const fullOld = validatePath(oldPath)
+    const fullNew = validatePath(newPath)
 
     await fs.rename(fullOld, fullNew)
 
@@ -431,7 +475,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('fs:delete-file', async (_, path) => {
-    const fullPath = join(OMNI_ROOT, path)
+    const fullPath = validatePath(path)
     await fs.unlink(fullPath)
 
     // Clean Tags
@@ -623,24 +667,33 @@ app.whenReady().then(() => {
       const fullVideoPath = validatePath(cleanPath)
       const audioPath = fullVideoPath.replace(/\.[^/.]+$/, '') + '_temp.wav'
 
-      const { exec } = require('child_process')
-      const util = require('util')
-      const execPromise = util.promisify(exec)
+      const execFileAsync = promisify(execFile)
 
-      // 1. Extract audio
+      // 1. Extract audio (execFile: no shell, so file names cannot inject commands)
       try {
-        await execPromise(
-          `ffmpeg -i "${fullVideoPath}" -ar 16000 -ac 1 -c:a pcm_s16le "${audioPath}" -y`
-        )
-      } catch (err: any) {
+        await execFileAsync('ffmpeg', [
+          '-i',
+          fullVideoPath,
+          '-ar',
+          '16000',
+          '-ac',
+          '1',
+          '-c:a',
+          'pcm_s16le',
+          audioPath,
+          '-y'
+        ])
+      } catch {
         throw new Error('FFmpeg failed or not found. Please install FFmpeg to use ASR features.')
       }
 
       // 2. Transcribe
       // Defaulting to a common CLI pattern. Customize if needed.
-      const { stdout } = await execPromise(
-        `"${config.localModelPath}" -f "${audioPath}" --no-timestamps`
-      )
+      const { stdout } = await execFileAsync(config.localModelPath, [
+        '-f',
+        audioPath,
+        '--no-timestamps'
+      ])
 
       // Cleanup
       await fs.unlink(audioPath).catch(() => { })
@@ -702,7 +755,7 @@ app.whenReady().then(() => {
       await shell.openPath(OMNI_ROOT)
       return
     }
-    const fullPath = isAbsolute(path) ? path : join(OMNI_ROOT, path)
+    const fullPath = validatePath(path)
     try {
       const stat = await fs.stat(fullPath)
       if (stat.isDirectory()) {
@@ -733,7 +786,7 @@ app.whenReady().then(() => {
     }
 
     for (const filePath of filePaths) {
-      const fileName = require('path').basename(filePath)
+      const fileName = basename(filePath)
       const destPath = join(destDir, fileName)
       await fs.copyFile(filePath, destPath)
     }
@@ -824,10 +877,10 @@ app.whenReady().then(() => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return false
 
-    const fullSource = isAbsolute(sourcePath) ? sourcePath : join(OMNI_ROOT, sourcePath)
+    const fullSource = validatePath(sourcePath)
 
     // Suggest filename based on source
-    const defaultName = require('path').basename(fullSource)
+    const defaultName = basename(fullSource)
 
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       defaultPath: defaultName,
