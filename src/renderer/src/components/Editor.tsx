@@ -446,13 +446,6 @@ function Editor(): React.JSX.Element {
           </div>
           <div className="flex items-center gap-2 no-drag">
             <button
-              onClick={() => window.api.showItemInFolder('')}
-              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
-              title="Open Root Folder"
-            >
-              <FolderOpen className="w-5 h-5" />
-            </button>
-            <button
               onClick={handleImport}
               className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
               title="Import File"

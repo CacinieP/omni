@@ -469,19 +469,6 @@ function Flow(): React.JSX.Element {
               >
                 <FolderOpen className="w-5 h-5" />
               </button>
-              <button
-                onClick={() => {
-                  setShowSettings(!showSettings)
-                  setShowHistory(false)
-                }}
-                className={cn(
-                  "p-2.5 rounded-xl transition-all active:scale-95",
-                  showSettings ? "bg-primary text-white" : "bg-muted/50 text-muted-foreground hover:text-primary"
-                )}
-                title="System Settings"
-              >
-                <Settings className="w-5 h-5" />
-              </button>
             </div>
           </div>
 
@@ -559,6 +546,22 @@ function Flow(): React.JSX.Element {
 
           {/* Sidebar Footer */}
           <div className="p-4 border-t border-border/30 no-drag">
+            <button
+              onClick={() => {
+                setShowSettings(!showSettings)
+                setShowHistory(false)
+              }}
+              className={cn(
+                'w-full flex items-center justify-between px-4 py-2 rounded-xl transition-all text-[10px] font-bold uppercase tracking-widest mb-2',
+                showSettings
+                  ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/20'
+                  : 'bg-muted/30 text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+              )}
+              title="System Settings"
+            >
+              <span>System Settings</span>
+              <Settings className="w-3.5 h-3.5" />
+            </button>
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
               className="w-full flex items-center justify-between px-4 py-2 bg-muted/30 hover:bg-muted/50 rounded-xl transition-all text-[10px] font-bold uppercase tracking-widest"
