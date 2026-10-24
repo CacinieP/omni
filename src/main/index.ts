@@ -11,7 +11,8 @@ import {
   net,
   Notification,
   dialog,
-  nativeImage
+  nativeImage,
+  screen
 } from 'electron'
 import { join, relative, isAbsolute, dirname, basename } from 'path'
 import { pathToFileURL } from 'url'
@@ -726,6 +727,42 @@ app.whenReady().then(() => {
     } catch (e: any) {
       console.error('ASR Transcription Failed:', e)
       return `Transcription Error: ${e.message}`
+    }
+  })
+
+  // Manual window dragging: the renderer asks us to follow the cursor from a
+  // mousedown on a .drag surface until mouseup. A 16ms polling loop is smooth
+  // enough and immune to the compositor quirks that break -webkit-app-region.
+  const moveLoops = new WeakMap<Electron.WebContents, NodeJS.Timeout>()
+  ipcMain.on('window:manual-move-start', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || moveLoops.has(event.sender)) return
+    const cursor = screen.getCursorScreenPoint()
+    const { x: winX, y: winY } = win.getBounds()
+    const offsetX = cursor.x - winX
+    const offsetY = cursor.y - winY
+    const move = () => {
+      if (win.isDestroyed()) return
+      const p = screen.getCursorScreenPoint()
+      win.setPosition(p.x - offsetX, p.y - offsetY)
+    }
+    move()
+    const interval = setInterval(() => {
+      if (win.isDestroyed()) {
+        clearInterval(interval)
+        moveLoops.delete(event.sender)
+      } else {
+        move()
+      }
+    }, 16)
+    moveLoops.set(event.sender, interval)
+  })
+
+  ipcMain.on('window:manual-move-end', (event) => {
+    const loop = moveLoops.get(event.sender)
+    if (loop) {
+      clearInterval(loop)
+      moveLoops.delete(event.sender)
     }
   })
 
