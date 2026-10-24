@@ -327,6 +327,13 @@ protocol.registerSchemesAsPrivileged([
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.omni.app')
 
+  // Dev builds run from the stock Electron bundle, so the Dock would show the
+  // default atom logo; mirror the packaged-app artwork at runtime. (A packaged
+  // app already gets it from build/icon.icns, so this only matters in dev.)
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setIcon(nativeImage.createFromPath(icon))
+  }
+
   // Register 'atom' protocol for local file access (bypass security for media)
   // Note: In production you'd want more security checks here
   protocol.handle('atom', (request) => {
