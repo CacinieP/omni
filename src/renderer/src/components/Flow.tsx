@@ -954,8 +954,8 @@ function Flow(): React.JSX.Element {
                       />
                       <p className="text-[10px] text-muted-foreground leading-relaxed mt-3">
                         Both engines accept any OpenAI-compatible endpoint (base URL including the
-                        version segment, e.g. https://api.openai.com/v1). "Detect Models" queries
-                        GET /models and lets you pick from the returned list.
+                        version segment, e.g. https://api.openai.com/v1). The Detect Models button
+                        queries GET /models and lets you pick from the returned list.
                       </p>
                     </div>
                   </div>
