@@ -102,7 +102,7 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
   }, [markdown, setNodes, setEdges, handleAddChild, handleRename])
 
   return (
-    <div className="w-full h-full relative font-sans text-black animate-in fade-in duration-700">
+    <div className="w-full h-full relative font-sans text-foreground animate-in fade-in duration-700">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -110,12 +110,12 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         fitView
-        className="bg-zinc-50 dark:bg-zinc-900"
+        className="bg-background"
         minZoom={0.1}
       >
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
-        <Controls className="bg-white border-gray-200 shadow-xl rounded-xl" />
-        <MiniMap className="bg-white border-gray-200 rounded-xl" />
+        <Controls className="bg-card border-border shadow-xl rounded-xl" />
+        <MiniMap className="border-border rounded-xl" style={{ backgroundColor: 'hsl(var(--card))' }} />
       </ReactFlow>
     </div>
   )

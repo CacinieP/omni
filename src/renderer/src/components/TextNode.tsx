@@ -32,7 +32,7 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
 
   return (
     <div
-      className="relative shadow-md rounded-md bg-white border-2 border-zinc-200 min-w-[100px] text-zinc-900 group hover:border-purple-400 transition-colors z-10"
+      className="relative shadow-md rounded-md bg-card border-2 border-border min-w-[100px] text-foreground group hover:border-purple-400 transition-colors z-10"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >

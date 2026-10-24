@@ -13,13 +13,36 @@ export function parseMarkdownToMap(markdown: string): MapData {
   const nodes: any[] = []
   const edges: any[] = []
 
+  // Virtual root: content before the first heading and headings without a
+  // parent still belong to the map instead of silently vanishing.
+  const rootNode = {
+    id: 'root',
+    type: 'text',
+    data: { label: 'Note', level: 0, preview: '' },
+    position: { x: 0, y: 0 }
+  }
+  nodes.push(rootNode)
+
   // Track hierarchy: { level: number, id: string }
-  const stack: { level: number; id: string }[] = []
+  const stack: { level: number; id: string }[] = [{ level: 0, id: 'root' }]
 
   let currentContent: string[] = []
-  let lastNode: any = null
+  let lastNode: any = rootNode
+  let inFence = false
 
   lines.forEach((line, index) => {
+    // Code fences: a `# comment` inside a fence is code, not a heading — and
+    // must never become a renamable node (the write-back would edit code).
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence
+      if (currentContent.length < 10) currentContent.push(line)
+      return
+    }
+    if (inFence) {
+      if (currentContent.length < 10) currentContent.push(line)
+      return
+    }
+
     const match = line.match(/^(#+)\s+(.*)/)
     if (match) {
       // If we have a previous node, attach the accumulated content to it
@@ -43,21 +66,19 @@ export function parseMarkdownToMap(markdown: string): MapData {
       nodes.push(newNode)
       lastNode = newNode
 
-      // Create Edge
+      // Create Edge (root catches top-level and parentless headings)
       while (stack.length > 0 && stack[stack.length - 1].level >= level) {
         stack.pop()
       }
 
-      if (stack.length > 0) {
-        const parent = stack[stack.length - 1]
-        edges.push({
-          id: `e-${parent.id}-${id}`,
-          source: parent.id,
-          target: id,
-          type: 'smoothstep',
-          animated: true
-        })
-      }
+      const parent = stack[stack.length - 1]
+      edges.push({
+        id: `e-${parent.id}-${id}`,
+        source: parent.id,
+        target: id,
+        type: 'smoothstep',
+        animated: true
+      })
 
       // Push self
       stack.push({ level, id })
