@@ -2,7 +2,18 @@
 import { spawn } from 'child_process'
 import path from 'path'
 import fs from 'fs/promises'
+import { existsSync } from 'fs'
 
+// Marp CLI is a plain Node script; run it with the bundled Electron binary in
+// Node mode. This avoids both a shell (renderer-supplied paths could inject
+// commands) and the .cmd-shim problem of node_modules/.bin on Windows.
+function marpCliEntry(): string {
+    const entry = path.resolve(process.cwd(), 'node_modules', '@marp-team', 'marp-cli', 'marp-cli.js')
+    if (!existsSync(entry)) {
+        throw new Error('Marp CLI not found in node_modules. Run "npm install" in the app directory.')
+    }
+    return entry
+}
 
 export class ExportService {
     /**
@@ -12,7 +23,7 @@ export class ExportService {
         // 1. Pre-process Markdown: Ensure absolute paths for images
         // Marp needs absolute paths or paths relative to the source file. 
         // Since we write a temp file, absolute paths are safest.
-        let processed = markdown.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, imgPath) => {
+        const processed = markdown.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, imgPath) => {
             if (!path.isAbsolute(imgPath) && !imgPath.startsWith('http')) {
                 // Check if it's already a full file:// URL, if not join with root
                 if (imgPath.startsWith('file:///')) return match;
@@ -31,38 +42,36 @@ export class ExportService {
         const tempFile = path.join(path.dirname(outputPath), `temp_export_${Date.now()}.md`)
         await fs.writeFile(tempFile, processed)
 
-        // 3. Resolve Marp CLI
-        // In development: node_modules/.bin/marp
-        // In production: we might need to bundle it or assume it's there. 
-        // For this context, we check local node_modules.
-        // We use a simple strategy: try 'npx' or rely on local path.
-        const isWin = process.platform === 'win32'
-        const marpCmd = isWin ? 'marp.cmd' : 'marp'
-        const marpPath = path.resolve(process.cwd(), 'node_modules', '.bin', marpCmd)
-
-        // Fallback to just 'npx marp' if direct path fails logic (though direct is better).
-        const command = marpPath
-        const args = [tempFile, '-o', outputPath, '--pptx', '--allow-local-files']
+        // 3. Spawn Marp without a shell
+        const entry = marpCliEntry()
+        const args = [entry, tempFile, '-o', outputPath, '--pptx', '--allow-local-files']
 
         return new Promise((resolve, reject) => {
-            console.log(`Spawning Marp: ${command} ${args.join(' ')}`)
-            const child = spawn(command, args, {
-                shell: true,
-                cwd: omniRoot // Set CWD to help with any stray relative paths
+            console.log(`Spawning Marp (node mode): ${args.join(' ')}`)
+            const child = spawn(process.execPath, args, {
+                cwd: omniRoot, // Set CWD to help with any stray relative paths
+                env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
             })
 
             child.stdout.on('data', (d) => console.log(`Marp: ${d}`))
-            child.stderr.on('data', (d) => console.error(`Marp Err: ${d}`))
+            let errOut = ''
+            child.stderr.on('data', (d) => {
+                errOut += d.toString()
+                console.error(`Marp Err: ${d}`)
+            })
 
             child.on('close', async (code) => {
                 // Cleanup temp file
-                try { await fs.unlink(tempFile) } catch { }
+                try { await fs.unlink(tempFile) } catch { /* best effort */ }
 
                 if (code === 0) resolve()
-                else reject(new Error(`Marp exited with code ${code}`))
+                else reject(new Error(`Marp exited with code ${code}${errOut ? `: ${errOut.slice(-400)}` : ''}`))
             })
 
-            child.on('error', (err) => reject(err))
+            child.on('error', async (err) => {
+                try { await fs.unlink(tempFile) } catch { /* best effort */ }
+                reject(err)
+            })
         })
     }
 
@@ -74,21 +83,27 @@ export class ExportService {
         await fs.writeFile(tempFile, markdown)
 
         return new Promise((resolve, reject) => {
-            // Look for 'pandoc' in system PATH
+            // Look for 'pandoc' in system PATH; no shell, args passed as an array
             const child = spawn('pandoc', [tempFile, '-o', outputPath], {
-                cwd: omniRoot, // Key for resolving relative paths in the markdown
-                shell: true
+                cwd: omniRoot // Key for resolving relative paths in the markdown
             })
 
-            child.stderr.on('data', (d) => console.error(`Pandoc Err: ${d}`))
+            let errOut = ''
+            child.stderr.on('data', (d) => {
+                errOut += d.toString()
+                console.error(`Pandoc Err: ${d}`)
+            })
 
             child.on('close', async (code) => {
-                try { await fs.unlink(tempFile) } catch { }
+                try { await fs.unlink(tempFile) } catch { /* best effort */ }
 
                 if (code === 0) resolve()
-                else reject(new Error(`Pandoc exited with code ${code}. Ensure pandoc is installed.`))
+                else reject(new Error(`Pandoc exited with code ${code}${errOut ? `: ${errOut.slice(-400)}` : ''}. Ensure pandoc is installed.`))
             })
-            child.on('error', (err) => reject(err))
+            child.on('error', async (err) => {
+                try { await fs.unlink(tempFile) } catch { /* best effort */ }
+                reject(new Error(`Pandoc failed to start (${(err as Error).message}). Ensure pandoc is installed.`))
+            })
         })
     }
 }
