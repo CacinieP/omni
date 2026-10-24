@@ -5,6 +5,14 @@ const api = {
   openEditor: () => ipcRenderer.send('window:open-editor'),
   openVault: () => ipcRenderer.send('window:open-vault'),
   openLens: () => ipcRenderer.send('window:open-lens'),
+  editorOpenFile: (payload: { path: string; type: string }) =>
+    ipcRenderer.send('editor:open-file', payload),
+  takePendingEditorFile: () => ipcRenderer.invoke('editor:take-pending-file'),
+  onEditorOpenFile: (cb: (payload: { path: string; type: string }) => void) => {
+    const listener = (_: unknown, payload: { path: string; type: string }) => cb(payload)
+    ipcRenderer.on('editor:open-file', listener)
+    return () => ipcRenderer.removeListener('editor:open-file', listener)
+  },
   getScreenSources: () => ipcRenderer.invoke('media:get-sources'),
   getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir),
   readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),

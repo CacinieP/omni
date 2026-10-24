@@ -6,7 +6,10 @@ declare global {
       openVault: () => void
       openLens: () => void
       getScreenSources: () => Promise<{ id: string; name: string; thumbnail: string }[]>
-      getFiles: (dir: string) => Promise<{ name: string; isDirectory: boolean; path: string }[]>
+      getFiles: (dir: string) => Promise<{ name: string; isDirectory: boolean; path: string; birthtimeMs: number }[]>
+      editorOpenFile: (payload: { path: string; type: string }) => void
+      takePendingEditorFile: () => Promise<{ path: string; type: string } | null>
+      onEditorOpenFile: (cb: (payload: { path: string; type: string }) => void) => () => void
       readFile: (path: string) => Promise<string>
       writeFile: (path: string, content: string) => Promise<boolean>
       writeBuffer: (path: string, buffer: ArrayBuffer) => Promise<boolean>

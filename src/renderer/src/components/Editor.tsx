@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import {
@@ -185,6 +185,17 @@ function Editor(): React.JSX.Element {
       setViewMode('video')
     }
   }
+
+  // Cross-window "open this file": Recent Activity / search results in Flow
+  // target the existing editor through IPC; a queued file is claimed on mount.
+  const openFileRef = useRef(openFile)
+  openFileRef.current = openFile
+  useEffect(() => {
+    window.api.takePendingEditorFile().then((pending) => {
+      if (pending?.path) openFileRef.current(pending as { path: string; type: "note" | "video" })
+    })
+    return window.api.onEditorOpenFile((payload) => openFileRef.current(payload as { path: string; type: "note" | "video" }))
+  }, [])
 
   const saveNote = useCallback(async () => {
     if (activeFile && activeFile.type === 'note' && editor) {
