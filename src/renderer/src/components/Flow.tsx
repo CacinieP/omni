@@ -365,8 +365,8 @@ function Flow(): React.JSX.Element {
   }
 
   return (
-    <div className="h-screen w-full flex items-center justify-center cursor-default select-none transition-colors duration-500 bg-transparent text-foreground overflow-hidden p-6 relative">
-      <div className="w-full h-full bg-card border border-border/50 rounded-[2.5rem] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] overflow-hidden flex font-sans relative">
+    <div className="h-screen w-full flex items-center justify-center cursor-default select-none transition-colors duration-500 bg-background text-foreground overflow-hidden relative">
+      <div className="w-full h-full bg-card overflow-hidden flex font-sans relative">
 
         {/* Sidebar Toggle */}
         <button
@@ -382,7 +382,7 @@ function Flow(): React.JSX.Element {
         {/* Sidebar Explorer */}
         <div
           className={cn(
-            "border-r border-border/30 flex flex-col bg-muted/20 backdrop-blur-md relative drag shrink-0 transition-all duration-300 ease-in-out",
+            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
             isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
           )}
         >
@@ -496,7 +496,7 @@ function Flow(): React.JSX.Element {
         {/* Main Stage */}
         <div className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative">
           {/* Top System Bar */}
-          <div className="min-h-[3rem] border-b border-border/10 flex flex-wrap items-center justify-between px-8 py-2 bg-muted/30 backdrop-blur-md drag shrink-0 gap-y-2">
+          <div className="min-h-[3rem] border-b border-border/10 flex flex-wrap items-center justify-between px-8 py-2 bg-muted/30 drag shrink-0 gap-y-2">
             <div className="flex items-center gap-3">
               <div className="relative">
                 <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
@@ -523,7 +523,7 @@ function Flow(): React.JSX.Element {
           </div>
 
           {/* Search / Command Bar */}
-          <div className="flex items-center px-8 py-6 border-b border-border/30 drag shrink-0 bg-card/50 backdrop-blur-xl gap-4">
+          <div className="flex items-center px-8 py-6 border-b border-border/30 drag shrink-0 bg-card gap-4">
             {/* Import Button */}
             <button
               onClick={async () => {

@@ -236,7 +236,7 @@ function Vault(): React.JSX.Element {
     })
 
   return (
-    <div className="h-screen bg-background text-foreground flex font-sans transition-colors duration-500 rounded-[2.5rem] border border-border/20 shadow-2xl overflow-hidden relative">
+    <div className="h-screen bg-background text-foreground flex font-sans transition-colors duration-500 overflow-hidden relative">
       {/* Sidebar Toggle */}
       <button
         onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
@@ -251,7 +251,7 @@ function Vault(): React.JSX.Element {
       {/* Sidebar Explorer */}
       <div
         className={cn(
-          "border-r border-border/30 flex flex-col bg-muted/20 backdrop-blur-md relative drag shrink-0 transition-all duration-300 ease-in-out",
+            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
           isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
         )}
       >
@@ -368,7 +368,7 @@ function Vault(): React.JSX.Element {
 
       {/* Main Archive Stage */}
       <div className="flex-1 flex flex-col min-w-0 bg-background overflow-hidden relative">
-        <div className="min-h-[5rem] px-8 flex items-center justify-between border-b border-border/20 backdrop-blur-md z-20 drag">
+        <div className="min-h-[5rem] px-8 flex items-center justify-between border-b border-border/20 z-20 drag">
           <div className="no-drag">
             <h1 className="text-xl font-black uppercase tracking-tight text-foreground">
               {section}
