@@ -28,10 +28,9 @@ import {
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
 import WindowControls from './WindowControls'
+import { htmlToMarkdown, markdownToHtml, noteToEditorHtml } from '../lib/markdown'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
-import TurndownService from 'turndown'
-import { marked } from 'marked'
 
 function Editor(): React.JSX.Element {
   useEffect(() => {
@@ -160,7 +159,7 @@ function Editor(): React.JSX.Element {
       setViewMode('text')
       try {
         const content = await window.api.readFile(file.path)
-        editor?.commands.setContent(content)
+        editor?.commands.setContent(await noteToEditorHtml(content))
       } catch (e) {
         console.error('Failed to open file', e)
       }
@@ -177,6 +176,7 @@ function Editor(): React.JSX.Element {
       } catch {
         // If fail, we assume it doesn't exist
       }
+      videoContent = await noteToEditorHtml(videoContent)
 
       const fileName = file.path.split(/[/\\]/).pop() || ''
       setVideoNoteContent(videoContent)
@@ -187,7 +187,7 @@ function Editor(): React.JSX.Element {
 
   const saveNote = useCallback(async () => {
     if (activeFile && activeFile.type === 'note' && editor) {
-      const content = editor.getHTML() // Use getHTML if structured, or getText if raw markdown
+      const content = htmlToMarkdown(editor.getHTML())
       await window.api.writeFile(activeFile.path, content)
     }
   }, [activeFile, editor])
@@ -325,8 +325,7 @@ function Editor(): React.JSX.Element {
     setExportMenuOpen(false)
 
     try {
-      const html = editor.getHTML()
-      const textToSend = html
+      const textToSend = htmlToMarkdown(editor.getHTML())
 
       let result
       if (format === 'pptx') {
@@ -592,7 +591,7 @@ function Editor(): React.JSX.Element {
               initialContent={videoNoteContent}
               key={activeFile.path}
               onSave={async (content) => {
-                await window.api.writeFile(activeFile.notePath!, content)
+                await window.api.writeFile(activeFile.notePath!, htmlToMarkdown(content))
               }}
               onClose={() => setViewMode('text')}
               toggleTopmost={toggleTopmost}
@@ -747,19 +746,13 @@ function Editor(): React.JSX.Element {
               ) : (
                 <div className="flex-1 h-full animate-in zoom-in-95 duration-500 no-drag">
                   <MindMap
-                    markdown={
-                      editor
-                        ? new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' }).turndown(
-                          editor.getHTML()
-                        )
-                        : ''
-                    }
+                    markdown={editor ? htmlToMarkdown(editor.getHTML()) : ''}
                     onMarkdownChange={async (newMd) => {
-                      const newHtml = await marked.parse(newMd)
+                      const newHtml = await markdownToHtml(newMd)
                       editor?.commands.setContent(newHtml as string)
                       forceUpdate((n) => n + 1)
                       if (activeFile?.path) {
-                        window.api.writeFile(activeFile.path, newHtml as string) // Optional auto-save or wait for standard save
+                        await window.api.writeFile(activeFile.path, newMd)
                       }
                     }}
                   />
