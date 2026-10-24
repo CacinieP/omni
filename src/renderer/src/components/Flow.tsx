@@ -7,8 +7,6 @@ import {
   CheckCircle2,
   Settings,
   ChevronLeft,
-  X,
-  Minus,
   Pin,
   PinOff,
   Sun,
@@ -23,10 +21,10 @@ import {
   PanelRight,
   Camera,
 
-  Box,
-  Square
+  Box
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
@@ -510,39 +508,17 @@ function Flow(): React.JSX.Element {
             </div>
 
             <div className="flex items-center gap-1 no-drag">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={toggleTopmost}
-                  className={cn(
-                    'p-1.5 rounded-lg border border-border/20 transition-all hover:bg-muted shadow-sm',
-                    isTopmost ? 'text-primary bg-primary/10 border-primary' : 'text-muted-foreground'
-                  )}
-                  title={isTopmost ? 'Unpin Window' : 'Pin to Top'}
-                >
-                  {isTopmost ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  onClick={() => window.api.windowToggleMaximize()}
-                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-muted transition-all shadow-sm"
-                  title="Maximize"
-                >
-                  <Square className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => window.api.windowMinimize()}
-                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-muted transition-all shadow-sm"
-                  title="Minimize"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => window.api.windowClose()}
-                  className="p-1.5 rounded-lg border border-border/20 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
-                  title="Close Omni"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <button
+                onClick={toggleTopmost}
+                className={cn(
+                  'p-1.5 rounded-lg border border-border/20 transition-all hover:bg-muted shadow-sm',
+                  isTopmost ? 'text-primary bg-primary/10 border-primary' : 'text-muted-foreground'
+                )}
+                title={isTopmost ? 'Unpin Window' : 'Pin to Top'}
+              >
+                {isTopmost ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+              </button>
+              <WindowControls compact closeTitle="Close Omni" />
             </div>
           </div>
 

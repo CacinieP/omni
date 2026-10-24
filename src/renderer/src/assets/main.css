@@ -194,3 +194,12 @@ pre {
 .ProseMirror img, .markdown-body img {
   @apply rounded-xl border border-border/50 shadow-lg my-6 max-w-full h-auto object-cover block mx-auto transition-transform hover:scale-[1.01];
 }
+
+/* Frameless-window drag regions: titlebars/sidebars carry .drag, every
+   interactive child inside them must carry .no-drag. */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
