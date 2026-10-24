@@ -10,12 +10,15 @@ import {
   protocol,
   net,
   Notification,
-  dialog
+  dialog,
+  nativeImage
 } from 'electron'
 import { join, relative, isAbsolute, dirname, basename } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import trayTemplate from '../../resources/trayTemplate.png?asset'
+import trayColor from '../../resources/tray.png?asset'
 import fs from 'node:fs/promises'
 import fsSync, { realpathSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -365,8 +368,15 @@ app.whenReady().then(() => {
     })
   })
 
-  // Tray
-  tray = new Tray(icon)
+  // Tray: macOS uses a monochrome template image that adapts to the menu bar
+  // theme; other platforms use the colored app icon.
+  if (process.platform === 'darwin') {
+    const templateImage = nativeImage.createFromPath(trayTemplate)
+    templateImage.setTemplateImage(true)
+    tray = new Tray(templateImage)
+  } else {
+    tray = new Tray(trayColor)
+  }
   const contextMenu = Menu.buildFromTemplate([
     { label: 'Show Flow', click: toggleFlowWindow },
     {
