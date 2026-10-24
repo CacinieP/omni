@@ -36,6 +36,7 @@ import { SecretStore } from './services/SecretStore'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
+let pendingEditorFile: { path: string; type: string } | null = null
 let vaultWindow: BrowserWindow | null = null
 let lensWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -228,6 +229,12 @@ function createEditorWindow(): BrowserWindow {
       : `file://${join(__dirname, '../renderer/index.html')}#/editor`
 
   win.loadURL(url)
+  win.webContents.on('did-finish-load', () => {
+    if (pendingEditorFile) {
+      win.webContents.send('editor:open-file', pendingEditorFile)
+      pendingEditorFile = null
+    }
+  })
 
   return win
 }
@@ -450,11 +457,23 @@ app.whenReady().then(() => {
     try {
       const target = validatePath(subDir)
       const dirents = await fs.readdir(target, { withFileTypes: true })
-      return dirents.map((d) => ({
-        name: d.name,
-        isDirectory: d.isDirectory(),
-        path: join(subDir, d.name).replace(/\\/g, '/')
-      }))
+      return await Promise.all(
+        dirents.map(async (d) => {
+          let birthtimeMs = 0
+          try {
+            const st = await fs.stat(join(target, d.name))
+            birthtimeMs = st.birthtimeMs
+          } catch {
+            // keep 0 - sorting treats unknown times as oldest
+          }
+          return {
+            name: d.name,
+            isDirectory: d.isDirectory(),
+            path: join(subDir, d.name).replace(/\\/g, '/'),
+            birthtimeMs
+          }
+        })
+      )
     } catch (e) {
       console.error(e)
       return []
@@ -827,6 +846,26 @@ app.whenReady().then(() => {
       console.error('ASR Transcription Failed:', e)
       return `Transcription Error: ${e.message}`
     }
+  })
+
+  // "Open this file in the Editor window": targets the existing editor or
+  // queues the file until a freshly created editor has mounted.
+  ipcMain.on('editor:open-file', (_event, payload: { path: string; type: string }) => {
+    if (editorWindow && !editorWindow.isDestroyed()) {
+      editorWindow.webContents.send('editor:open-file', payload)
+      if (editorWindow.isMinimized()) editorWindow.restore()
+      editorWindow.show()
+      editorWindow.focus()
+    } else {
+      pendingEditorFile = payload
+      editorWindow = createEditorWindow()
+    }
+  })
+
+  ipcMain.handle('editor:take-pending-file', () => {
+    const pending = pendingEditorFile
+    pendingEditorFile = null
+    return pending
   })
 
   // Manual window dragging: the renderer asks us to follow the cursor from a

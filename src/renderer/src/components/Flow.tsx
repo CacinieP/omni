@@ -102,7 +102,7 @@ function Flow(): React.JSX.Element {
   }, [isDarkMode])
 
   const [allFiles, setAllFiles] = useState<
-    { name: string; path: string; type: 'note' | 'video' | 'image' }[]
+    { name: string; path: string; type: 'note' | 'video' | 'image'; birthtimeMs?: number }[]
   >([])
 
   useEffect(() => {
@@ -533,13 +533,27 @@ function Flow(): React.JSX.Element {
             <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2 px-2">
               Recent Activity
             </div>
-            {allFiles.slice(0, 5).map((file) => (
-              <div key={file.path} className="flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group">
+            {[...allFiles]
+              .sort((a, b) => (b.birthtimeMs || 0) - (a.birthtimeMs || 0))
+              .slice(0, 5)
+              .map((file) => (
+              <button
+                key={file.path}
+                onClick={() => {
+                  if (file.type === 'note') {
+                    window.api.editorOpenFile({ path: file.path, type: 'note' })
+                  } else {
+                    openVault()
+                  }
+                }}
+                className="w-full flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group cursor-pointer text-left"
+                title={`Open ${file.name}`}
+              >
                 <div className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground">
                   {file.type === 'note' ? <FileText className="w-3 h-3" /> : file.type === 'video' ? <Film className="w-3 h-3" /> : <ImageIcon className="w-3 h-3" />}
                 </div>
                 <span className="text-[10px] font-bold truncate flex-1">{file.name}</span>
-              </div>
+              </button>
             ))}
           </div>
 
@@ -626,9 +640,9 @@ function Flow(): React.JSX.Element {
                     <button
                       onClick={() => {
                         if (result.type === 'note') {
-                          window.api.openEditor()
+                          window.api.editorOpenFile({ path: result.path, type: 'note' })
                         } else {
-                          window.api.openVault()
+                          openVault()
                         }
                       }}
                       className="flex items-center gap-3 flex-1 min-w-0"
