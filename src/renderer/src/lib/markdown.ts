@@ -19,6 +19,12 @@ export async function markdownToHtml(markdown: string): Promise<string> {
   return (await marked.parse(markdown)) as string
 }
 
+// Synchronous variant for paste handling: no promise in the paste path means
+// a conversion failure can never be swallowed as an unhandled rejection.
+export function markdownToHtmlSync(markdown: string): string {
+  return marked.parse(markdown) as string
+}
+
 // Notes authored before markdown-native storage keep TipTap HTML on disk.
 // Detect them so opening doesn't flatten real Markdown, and let the next
 // save convert them naturally.
@@ -49,14 +55,18 @@ export function markdownPasteHandler() {
       const text = event.clipboardData?.getData('text/plain') ?? ''
       if (!text || !looksLikeMarkdown(text)) return false
       event.preventDefault()
-      markdownToHtml(text).then((html) => {
-        if (view.destroyed) return
+      try {
+        if (view.destroyed) return false
         const holder = document.createElement('div')
-        holder.innerHTML = html
+        holder.innerHTML = markdownToHtmlSync(text)
         const slice = DOMParser.fromSchema(view.state.schema).parse(holder)
         view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView())
-      })
-      return true
+        return true
+      } catch {
+        // Conversion failed - fall back to the literal paste instead of
+        // silently swallowing the clipboard content.
+        return false
+      }
     }
   }
 }
