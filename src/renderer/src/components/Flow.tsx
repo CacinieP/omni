@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
   Search,
   Clock,
@@ -105,34 +105,35 @@ function Flow(): React.JSX.Element {
     { name: string; path: string; type: 'note' | 'video' | 'image'; birthtimeMs?: number }[]
   >([])
 
-  useEffect(() => {
-    const fetchAllFiles = async () => {
-      try {
-        const notes = await window.api.getFiles('Notes')
-        const library = await window.api.getFiles('Library')
-        const inbox = await window.api.getFiles('Inbox')
+  const fetchAllFiles = useCallback(async () => {
+    try {
+      const notes = await window.api.getFiles('Notes')
+      const library = await window.api.getFiles('Library')
+      const inbox = await window.api.getFiles('Inbox')
 
-        const files = [
-          ...notes
-            .filter((f) => f.name.endsWith('.md'))
-            .map((f) => ({ ...f, type: 'note' as const })),
-          ...library
-            .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-            .map((f) => ({ ...f, type: 'video' as const })),
-          ...library
-            .filter((f) => f.name.match(/\.(png|jpg|jpeg|gif|webp)$/))
-            .map((f) => ({ ...f, type: 'image' as const })),
-          ...inbox
-            .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-            .map((f) => ({ ...f, type: 'video' as const }))
-        ]
-        setAllFiles(files)
-      } catch (e) {
-        console.error('Failed to load files', e)
-      }
+      const files = [
+        ...notes
+          .filter((f) => f.name.endsWith('.md'))
+          .map((f) => ({ ...f, type: 'note' as const })),
+        ...library
+          .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
+          .map((f) => ({ ...f, type: 'video' as const })),
+        ...library
+          .filter((f) => f.name.match(/\.(png|jpg|jpeg|gif|webp)$/))
+          .map((f) => ({ ...f, type: 'image' as const })),
+        ...inbox
+          .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
+          .map((f) => ({ ...f, type: 'video' as const }))
+      ]
+      setAllFiles(files)
+    } catch (e) {
+      console.error('Failed to load files', e)
     }
+  }, [])
+
+  useEffect(() => {
     fetchAllFiles()
-  }, []) // Fetch once on mount
+  }, [fetchAllFiles])
 
   useEffect(() => {
     if (!query || query.length < 2) {
@@ -406,7 +407,7 @@ function Flow(): React.JSX.Element {
     const newName = prompt('Enter new name:', path.split('/').pop()?.split('.')[0] || '')
     if (newName) {
       await window.api.renameFile(path, newName)
-      setQuery(query) // Refresh search results
+      await fetchAllFiles() // Refresh search results
     }
   }
 
@@ -422,7 +423,7 @@ function Flow(): React.JSX.Element {
         await window.api.tagsUpdate(newMap)
       }
 
-      setQuery(query) // Refresh search results
+      await fetchAllFiles() // Refresh search results
     }
   }
 
@@ -606,8 +607,8 @@ function Flow(): React.JSX.Element {
             {/* Import Button */}
             <button
               onClick={async () => {
-                const success = await window.api.importFile('Library')
-                if (success) setQuery(query)
+                const res = await window.api.importFile('Library')
+                if (res.imported > 0) await fetchAllFiles()
               }}
               className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95"
               title="Import to Vault"

@@ -117,8 +117,8 @@ function Editor(): React.JSX.Element {
   }
 
   const handleImport = async () => {
-    const success = await window.api.importFile('Notes')
-    if (success) loadFiles()
+    const res = await window.api.importFile('Notes')
+    if (res.imported > 0) loadFiles()
   }
 
   const handleAddTag = async (path: string) => {
@@ -338,19 +338,22 @@ function Editor(): React.JSX.Element {
     try {
       const textToSend = htmlToMarkdown(editor.getHTML())
 
+      const suggestedName = activeFile.name.replace(/\.md$/i, '')
+
       let result
       if (format === 'pptx') {
         result = await window.api.exportPptx({
           content: textToSend,
-          path: activeFile.path,
+          suggestedName
         })
       } else {
         result = await window.api.exportDocx({
           content: textToSend,
-          path: activeFile.path
+          suggestedName
         })
       }
 
+      if (result.canceled) return
       if (result.success) {
         alert(`Export Successful!\nSaved to: ${result.path}`)
       } else {
