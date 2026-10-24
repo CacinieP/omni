@@ -28,7 +28,7 @@ import {
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
 import WindowControls from './WindowControls'
-import { htmlToMarkdown, markdownToHtml, noteToEditorHtml } from '../lib/markdown'
+import { htmlToMarkdown, markdownToHtml, noteToEditorHtml, markdownPasteHandler } from '../lib/markdown'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
 
@@ -75,6 +75,7 @@ function Editor(): React.JSX.Element {
     extensions: [StarterKit],
     content: '# Hello OmniEditor',
     editorProps: {
+      ...markdownPasteHandler(),
       attributes: {
         class:
           'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[500px] text-lg font-light leading-relaxed'
