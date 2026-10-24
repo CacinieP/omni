@@ -17,6 +17,7 @@ declare global {
       pomodoroUpdateSettings: (settings: any) => Promise<boolean>
       aiGetSettings: () => Promise<any>
       aiUpdateSettings: (settings: any) => Promise<boolean>
+      aiListModels: (section: 'vlm' | 'text') => Promise<string[]>
       aiVlmOCR: (filePath: string) => Promise<string>
       aiAsrTranscribe: (videoPath: string) => Promise<string>
       windowClose: () => void
