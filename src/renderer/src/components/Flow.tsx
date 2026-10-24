@@ -52,11 +52,18 @@ function Flow(): React.JSX.Element {
     weeklyDay: 0,
     focusGoal: 120
   })
-  const [aiSettings, setAiSettings] = useState({
-    vlm: { url: '', apiKey: '', modelName: '' },
-    text: { url: '', apiKey: '', modelName: '' },
+  const [aiSettings, setAiSettings] = useState<{
+    vlm: { url: string; modelName: string; hasKey: boolean; keyHint: string }
+    text: { url: string; modelName: string; hasKey: boolean; keyHint: string }
+    asr: { localModelPath: string }
+  }>({
+    vlm: { url: '', modelName: '', hasKey: false, keyHint: '' },
+    text: { url: '', modelName: '', hasKey: false, keyHint: '' },
     asr: { localModelPath: '' }
   })
+  // Key inputs are write-only drafts: the plaintext key never round-trips
+  // through the renderer, so drafts start empty and only non-empty values save.
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({})
   const [activeTab, setActiveTab] = useState<'pomodoro' | 'ai' | 'storage' | 'lens'>('pomodoro')
   const [modelDetect, setModelDetect] = useState<
     Record<'vlm' | 'text', { loading?: boolean; models?: string[]; error?: string }>
@@ -896,12 +903,21 @@ function Flow(): React.JSX.Element {
                           onChange={(e) => saveAiSettings('vlm', { url: e.target.value })}
                         />
                         <input
-                          placeholder="API Key"
-                          title="AI Authorization Key"
+                          placeholder={
+                            aiSettings.vlm.hasKey
+                              ? `Saved ${aiSettings.vlm.keyHint} — type to replace`
+                              : 'API Key'
+                          }
+                          title="AI Authorization Key (stored encrypted, write-only)"
                           type="password"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
-                          value={aiSettings.vlm.apiKey}
-                          onChange={(e) => saveAiSettings('vlm', { apiKey: e.target.value })}
+                          value={keyDrafts['vlm'] ?? ''}
+                          onChange={(e) => {
+                            setKeyDrafts((d) => ({ ...d, vlm: e.target.value }))
+                            if (e.target.value !== '') {
+                              saveAiSettings('vlm', { apiKey: e.target.value })
+                            }
+                          }}
                         />
                         <input
                           placeholder="Model Name (e.g. gpt-4o)"
@@ -924,12 +940,21 @@ function Flow(): React.JSX.Element {
                           onChange={(e) => saveAiSettings('text', { url: e.target.value })}
                         />
                         <input
-                          placeholder="API Key"
-                          title="General Chat Key"
+                          placeholder={
+                            aiSettings.text.hasKey
+                              ? `Saved ${aiSettings.text.keyHint} — type to replace`
+                              : 'API Key'
+                          }
+                          title="General Chat Key (stored encrypted, write-only)"
                           type="password"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
-                          value={aiSettings.text.apiKey}
-                          onChange={(e) => saveAiSettings('text', { apiKey: e.target.value })}
+                          value={keyDrafts['text'] ?? ''}
+                          onChange={(e) => {
+                            setKeyDrafts((d) => ({ ...d, text: e.target.value }))
+                            if (e.target.value !== '') {
+                              saveAiSettings('text', { apiKey: e.target.value })
+                            }
+                          }}
                         />
                         <input
                           placeholder="Model Name"

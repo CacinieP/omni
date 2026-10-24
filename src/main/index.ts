@@ -32,6 +32,7 @@ import { Readability } from '@mozilla/readability'
 
 
 import { ExportService } from './services/ExportService'
+import { SecretStore } from './services/SecretStore'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -42,6 +43,7 @@ let tray: Tray | null = null
 const HOME_DIR = app.getPath('home')
 const USER_DATA = app.getPath('userData')
 const CONFIG_PATH = join(USER_DATA, 'AppConfig.json')
+const secretStore = new SecretStore(USER_DATA)
 
 let OMNI_ROOT = join(HOME_DIR, 'Desktop', 'Omni', 'MyDigitalLife')
 
@@ -544,10 +546,24 @@ app.whenReady().then(() => {
       const parsed = JSON.parse(data)
       // Merge over defaults so settings files written by older versions
       // (missing ai/pomodoro sections) don't explode on first access.
-      return {
+      const merged = {
         pomodoro: { ...defaults.pomodoro, ...(parsed?.pomodoro ?? {}) },
         ai: { ...defaults.ai, ...(parsed?.ai ?? {}) }
       }
+      // Migrate legacy plaintext keys out of the vault into the encrypted store
+      let migrated = false
+      for (const section of ['vlm', 'text'] as const) {
+        const legacy = (merged.ai as any)[section]?.apiKey
+        if (legacy) {
+          await secretStore.setKey(section, legacy)
+          delete (merged.ai as any)[section].apiKey
+          migrated = true
+        }
+      }
+      if (migrated) {
+        await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(merged, null, 2))
+      }
+      return merged
     } catch {
       return defaults
     }
@@ -605,12 +621,40 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ai:get-settings', async () => {
-    return (await getSettings()).ai
+    const ai = (await getSettings()).ai as any
+    return {
+      vlm: {
+        url: ai.vlm?.url ?? '',
+        modelName: ai.vlm?.modelName ?? '',
+        hasKey: await secretStore.hasKey('vlm'),
+        keyHint: await secretStore.keyHint('vlm')
+      },
+      text: {
+        url: ai.text?.url ?? '',
+        modelName: ai.text?.modelName ?? '',
+        hasKey: await secretStore.hasKey('text'),
+        keyHint: await secretStore.keyHint('text')
+      },
+      asr: { localModelPath: ai.asr?.localModelPath ?? '' }
+    }
   })
 
   ipcMain.handle('ai:update-settings', async (_, newSettings) => {
     const settings = await getSettings()
-    settings.ai = { ...settings.ai, ...newSettings }
+    const incoming = JSON.parse(JSON.stringify(newSettings ?? {}))
+    for (const section of ['vlm', 'text'] as const) {
+      const data = incoming[section]
+      if (!data) continue
+      // Non-empty key writes to the encrypted store; empty string = keep current
+      if (typeof data.apiKey === 'string' && data.apiKey !== '') {
+        await secretStore.setKey(section, data.apiKey)
+      }
+      // Secrets and derived display fields never land in the vault file
+      delete data.apiKey
+      delete data.hasKey
+      delete data.keyHint
+    }
+    settings.ai = { ...settings.ai, ...incoming }
     await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
   })
@@ -619,13 +663,14 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:list-models', async (_, section: 'vlm' | 'text') => {
     const settings = await getSettings()
     const config = (settings.ai as any)?.[section]
-    if (!config?.url || !config?.apiKey) {
+    const apiKey = await secretStore.getKey(section)
+    if (!config?.url || !apiKey) {
       throw new Error('Missing endpoint URL or API key')
     }
     const base = normalizeApiBase(config.url)
     try {
       const response = await fetch(`${base}/models`, {
-        headers: { Authorization: `Bearer ${config.apiKey}` },
+        headers: { Authorization: `Bearer ${apiKey}` },
         signal: AbortSignal.timeout(15000)
       })
       if (!response.ok) {
@@ -651,7 +696,8 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
     const settings = await getSettings()
     const config = settings.ai.vlm
-    if (!config.url || !config.apiKey) {
+    const apiKey = await secretStore.getKey('vlm')
+    if (!config.url || !apiKey) {
       throw new Error('VLM Settings missing (URL or API Key)')
     }
 
@@ -665,7 +711,7 @@ app.whenReady().then(() => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`
+          Authorization: `Bearer ${apiKey}`
         },
         signal: AbortSignal.timeout(120000),
         body: JSON.stringify({
@@ -701,7 +747,8 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:text-chat', async (_, messages: any[]) => {
     const settings = await getSettings()
     const config = settings.ai.text
-    if (!config.url || !config.apiKey) {
+    const apiKey = await secretStore.getKey('text')
+    if (!config.url || !apiKey) {
       throw new Error('Text AI Settings missing (URL or API Key)')
     }
 
@@ -710,7 +757,7 @@ app.whenReady().then(() => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`
+          Authorization: `Bearer ${apiKey}`
         },
         signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
@@ -1084,14 +1131,15 @@ app.whenReady().then(() => {
     // Ideally this would reuse the ai:text-chat logic with a summarization prompt
     const settings = await getSettings()
     const config = settings.ai.text
-    if (!config.url || !config.apiKey) return 'AI Not Configured'
+    const apiKey = await secretStore.getKey('text')
+    if (!config.url || !apiKey) return 'AI Not Configured'
 
     try {
       const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`
+          Authorization: `Bearer ${apiKey}`
         },
         signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
