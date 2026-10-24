@@ -839,9 +839,40 @@ app.whenReady().then(() => {
         'document.documentElement.outerHTML'
       )
 
-      // Parse with JSDOM and Readability
+      // Parse with JSDOM and Readability, after stripping common page noise
       const doc = new JSDOM(rawHtml, { url })
-      const reader = new Readability(doc.window.document)
+      const dom = doc.window.document
+      const noiseSelectors = [
+        'script',
+        'style',
+        'noscript',
+        'iframe',
+        'svg',
+        'form',
+        'button',
+        'select',
+        'textarea',
+        'nav',
+        'header',
+        'footer',
+        'aside',
+        '[role="banner"]',
+        '[role="navigation"]',
+        '[role="complementary"]',
+        '[class*="cookie"]',
+        '[id*="cookie"]',
+        '[class*="consent"]',
+        '[id*="consent"]',
+        '[class*="newsletter"]',
+        '[class*="subscribe"]',
+        '[class*="paywall"]',
+        '[class*="advert"]',
+        '[class*="sponsor"]',
+        '[aria-hidden="true"]'
+      ]
+      dom.querySelectorAll(noiseSelectors.join(',')).forEach((node) => node.remove())
+
+      const reader = new Readability(dom)
       const article = reader.parse()
 
       if (!article) {
@@ -856,9 +887,26 @@ app.whenReady().then(() => {
       })
 
       // Clean up common noise
-      turndown.remove(['script', 'style', 'iframe', 'footer', 'nav'])
+      turndown.remove([
+        'script',
+        'style',
+        'iframe',
+        'footer',
+        'nav',
+        'header',
+        'aside',
+        'form',
+        'button',
+        'noscript'
+      ])
 
-      const markdown = turndown.turndown(article.content)
+      const markdown = turndown
+        .turndown(article.content)
+        // links/images that lost their target during extraction become plain text/dropped
+        .replace(/\[([^\]]+)\]\(\s*\)/g, '$1')
+        .replace(/!\[[^\]]*\]\(\s*\)/g, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
 
       return {
         title: article.title || 'Clipped Article',
