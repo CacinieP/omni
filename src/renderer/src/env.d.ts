@@ -21,6 +21,8 @@ declare global {
       aiAsrTranscribe: (videoPath: string) => Promise<string>
       windowClose: () => void
       windowMinimize: () => void
+      windowManualMoveStart: () => void
+      windowManualMoveEnd: () => void
       windowToggleTopmost: () => Promise<boolean>
       windowIsTopmost: () => Promise<boolean>
       clipUrl: (url: string) => Promise<{ title: string; content: string; url: string }>

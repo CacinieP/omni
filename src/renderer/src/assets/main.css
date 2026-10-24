@@ -195,11 +195,9 @@ pre {
   @apply rounded-xl border border-border/50 shadow-lg my-6 max-w-full h-auto object-cover block mx-auto transition-transform hover:scale-[1.01];
 }
 
-/* Frameless-window drag regions: titlebars/sidebars carry .drag, every
-   interactive child inside them must carry .no-drag. */
+/* Drag surfaces: movement is driven manually via IPC (see main.tsx) because
+   -webkit-app-region hit-testing is unreliable behind this app's composited
+   layers; the classes exist as JS hook markers, plus a titlebar cursor. */
 .drag {
-  -webkit-app-region: drag;
-}
-.no-drag {
-  -webkit-app-region: no-drag;
+  cursor: default;
 }
