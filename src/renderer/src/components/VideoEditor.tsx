@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import WindowControls from './WindowControls'
+import { markdownPasteHandler } from '../lib/markdown'
 
 interface VideoEditorProps {
   videoPath: string
@@ -66,6 +67,7 @@ export function VideoEditor({
     extensions: [StarterKit],
     content: initialContent,
     editorProps: {
+      ...markdownPasteHandler(),
       attributes: {
         class:
           'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[300px] p-6 text-lg font-light leading-relaxed'
