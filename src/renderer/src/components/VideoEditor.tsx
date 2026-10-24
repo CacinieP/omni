@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import WindowControls from './WindowControls'
+import { markdownToHtml } from '../lib/markdown'
 import { markdownPasteHandler } from '../lib/markdown'
 
 interface VideoEditorProps {
@@ -58,6 +59,7 @@ export function VideoEditor({
   const [ocrLoading, setOcrLoading] = useState<string | null>(null)
   const [asrLoading, setAsrLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [aiNotice, setAiNotice] = useState<string | null>(null)
   const [duration, setDuration] = useState(0)
 
   const videoName = videoPath.split('/').pop()?.split('.')[0] || 'Unknown'
@@ -236,12 +238,11 @@ export function VideoEditor({
       const result = await window.api.aiVlmOCR(snapPath)
       if (result && editor) {
         const stamp = videoTime != null ? ` @ [${formatTime(videoTime)}]` : ''
-        editor.commands.insertContent(
-          `\n<blockquote class="border-l-4 border-primary/40 bg-primary/5 p-4 rounded-r-xl my-4"><strong>OCR EXTRACTION${stamp}</strong><br/>${result}</blockquote>\n`
-        )
+        const md = `> **OCR EXTRACTION${stamp}**\n>\n${result.split('\n').map((l) => '> ' + l).join('\n')}\n`
+        editor.commands.insertContent(await markdownToHtml(md))
       }
-    } catch (e) {
-      console.error('OCR Failed', e)
+    } catch (e: any) {
+      setAiNotice(`OCR failed: ${e.message}`)
     } finally {
       setOcrLoading(null)
     }
@@ -252,12 +253,11 @@ export function VideoEditor({
     try {
       const result = await window.api.aiAsrTranscribe(videoPath)
       if (result && editor) {
-        editor.commands.insertContent(
-          `\n<div class="bg-muted/30 p-8 rounded-[2rem] border border-border/50 my-6"><strong>INTELLIGENT TRANSCRIPT</strong><p class="text-[10px] font-mono opacity-60">CAPTURED AT [${formatTime(videoRef.current?.currentTime ?? 0)}]</p><p class="mt-4 leading-relaxed opacity-80">${result}</p></div>\n`
-        )
+        const md = `> **INTELLIGENT TRANSCRIPT**\n>\n${result.split('\n').map((l) => '> ' + l).join('\n')}\n`
+        editor.commands.insertContent(await markdownToHtml(md))
       }
-    } catch (e) {
-      console.error('ASR Failed', e)
+    } catch (e: any) {
+      setAiNotice(`Transcription failed: ${e.message}`)
     } finally {
       setAsrLoading(false)
     }
@@ -351,7 +351,7 @@ export function VideoEditor({
         onSave(editor.getHTML())
       }
     } catch (e: any) {
-      setError(e.message)
+      setAiNotice(`Transcription failed: ${e.message}`)
     } finally {
       setAsrLoading(false)
     }
@@ -569,6 +569,14 @@ export function VideoEditor({
             </div>
           </div>
         </div>
+
+        {aiNotice && (
+          <div className="px-6 pt-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-red-500">
+              ⚠ {aiNotice}
+            </span>
+          </div>
+        )}
 
         {/* Intelligent Tools Ribbon */}
         <div className="px-6 py-4 border-b border-border/20 flex gap-2 items-center overflow-x-auto no-scrollbar">

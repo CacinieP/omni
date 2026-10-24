@@ -53,13 +53,13 @@ function Flow(): React.JSX.Element {
     focusGoal: 120
   })
   const [aiSettings, setAiSettings] = useState<{
-    vlm: { url: string; modelName: string; hasKey: boolean; keyHint: string }
+    vlm: { url: string; modelName: string; ocrPrompt: string; hasKey: boolean; keyHint: string }
     text: { url: string; modelName: string; hasKey: boolean; keyHint: string }
-    asr: { localModelPath: string }
+    asr: { enginePath: string; modelPath: string; language: string }
   }>({
-    vlm: { url: '', modelName: '', hasKey: false, keyHint: '' },
+    vlm: { url: '', modelName: '', ocrPrompt: '', hasKey: false, keyHint: '' },
     text: { url: '', modelName: '', hasKey: false, keyHint: '' },
-    asr: { localModelPath: '' }
+    asr: { enginePath: '', modelPath: '', language: '' }
   })
   // Key inputs are write-only drafts: the plaintext key never round-trips
   // through the renderer, so drafts start empty and only non-empty values save.
@@ -933,6 +933,19 @@ function Flow(): React.JSX.Element {
                             }
                           }}
                         />
+                        {aiSettings.vlm.hasKey && (
+                          <button
+                            onClick={async () => {
+                              await window.api.aiClearKey('vlm')
+                              setAiSettings((st) => ({ ...st, vlm: { ...st.vlm, hasKey: false, keyHint: '' } }))
+                              setKeyDrafts((d) => ({ ...d, vlm: '' }))
+                            }}
+                            className="text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors text-left"
+                            title="Remove the stored API key"
+                          >
+                            Clear saved key
+                          </button>
+                        )}
                         <input
                           placeholder="Model Name (e.g. gpt-4o)"
                           title="Vision Model Identifier"
@@ -941,6 +954,14 @@ function Flow(): React.JSX.Element {
                           onChange={(e) => saveAiSettings('vlm', { modelName: e.target.value })}
                         />
                         {renderModelDetect('vlm')}
+                        <textarea
+                          placeholder="OCR prompt (leave empty for default)"
+                          title="Custom OCR prompt sent to the vision model"
+                          rows={2}
+                          className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 resize-none"
+                          value={aiSettings.vlm.ocrPrompt}
+                          onChange={(e) => saveAiSettings('vlm', { ocrPrompt: e.target.value })}
+                        />
                       </div>
                       <div className="space-y-3">
                         <label className="text-[10px] font-bold text-muted-foreground uppercase">
@@ -970,6 +991,19 @@ function Flow(): React.JSX.Element {
                             }
                           }}
                         />
+                        {aiSettings.text.hasKey && (
+                          <button
+                            onClick={async () => {
+                              await window.api.aiClearKey('text')
+                              setAiSettings((st) => ({ ...st, text: { ...st.text, hasKey: false, keyHint: '' } }))
+                              setKeyDrafts((d) => ({ ...d, text: '' }))
+                            }}
+                            className="text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors text-left"
+                            title="Remove the stored API key"
+                          >
+                            Clear saved key
+                          </button>
+                        )}
                         <input
                           placeholder="Model Name"
                           title="Text Model Identifier"
@@ -982,14 +1016,28 @@ function Flow(): React.JSX.Element {
                     </div>
                     <div className="pt-4 border-t border-border">
                       <label className="text-[10px] font-bold text-muted-foreground uppercase">
-                        ASR (Whisper Engine Path)
+                        ASR (whisper.cpp)
                       </label>
                       <input
-                        placeholder="Absolute path to whisper.cpp executable"
-                        title="Local Transcription Link"
+                        placeholder="Engine path (absolute path to whisper.cpp executable)"
+                        title="Whisper engine executable"
+                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
+                        value={aiSettings.asr.enginePath}
+                        onChange={(e) => saveAiSettings('asr', { enginePath: e.target.value })}
+                      />
+                      <input
+                        placeholder="Model path (optional, e.g. models/ggml-base.bin)"
+                        title="Whisper model file, passed via -m"
+                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
+                        value={aiSettings.asr.modelPath}
+                        onChange={(e) => saveAiSettings('asr', { modelPath: e.target.value })}
+                      />
+                      <input
+                        placeholder="Language (optional, e.g. zh)"
+                        title="Language hint passed via -l"
                         className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
-                        value={aiSettings.asr.localModelPath}
-                        onChange={(e) => saveAiSettings('asr', { localModelPath: e.target.value })}
+                        value={aiSettings.asr.language}
+                        onChange={(e) => saveAiSettings('asr', { language: e.target.value })}
                       />
                       <p className="text-[10px] text-muted-foreground leading-relaxed mt-3">
                         Both engines accept any OpenAI-compatible endpoint (base URL including the

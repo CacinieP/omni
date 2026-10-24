@@ -36,10 +36,10 @@ declare global {
       importFile: (targetDir: 'Library' | 'Notes') => Promise<boolean>
       appGetRoot: () => Promise<string>
       appPickRoot: () => Promise<string | false>
-      exportPptx: (params: { content: string; path: string; useAi: boolean }) => Promise<{ success: boolean; path?: string; error?: string }>
+      exportPptx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
       exportDocx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
       exportFile: (path: string) => Promise<boolean>
-      aiSummarize: (text: string) => Promise<string>
+      aiClearKey: (section: 'vlm' | 'text') => Promise<boolean>
       aiTextChat: (messages: any[]) => Promise<string>
       windowToggleMaximize: () => void
     }

@@ -66,7 +66,6 @@ function Editor(): React.JSX.Element {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   // Export State
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
-  const [useAiOptimization, setUseAiOptimization] = useState(true)
   const [isExporting, setIsExporting] = useState(false)
   const [, forceUpdate] = useState(0)
 
@@ -344,7 +343,6 @@ function Editor(): React.JSX.Element {
         result = await window.api.exportPptx({
           content: textToSend,
           path: activeFile.path,
-          useAi: useAiOptimization
         })
       } else {
         result = await window.api.exportDocx({
@@ -688,19 +686,6 @@ function Editor(): React.JSX.Element {
                     </button>
                     {exportMenuOpen && (
                       <div className="absolute right-0 mt-2 w-56 origin-top-right rounded-2xl bg-card border border-border/50 shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95">
-                        <div className="px-3 py-2 border-b border-border/30 mb-1">
-                          <label className="flex items-center gap-2 cursor-pointer group">
-                            <input
-                              type="checkbox"
-                              checked={useAiOptimization}
-                              onChange={e => setUseAiOptimization(e.target.checked)}
-                              className="rounded border-primary/50 text-primary focus:ring-primary/20 bg-muted/30"
-                            />
-                            <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground group-hover:text-primary transition-colors">
-                              AI-Optimize Content
-                            </span>
-                          </label>
-                        </div>
                         <button
                           disabled={isExporting}
                           onClick={() => handleExport('pptx')}
