@@ -7,10 +7,10 @@ import {
   Scan,
   Crop,
   Video,
-  Layers,
-  X
+  Layers
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import WindowControls from './WindowControls'
 
 type AudioMode = 'mic' | 'system' | 'mixed' | 'none'
 type SelectionArea = { x: number; y: number; width: number; height: number } | null
@@ -358,9 +358,10 @@ function Lens(): React.JSX.Element {
           <button onClick={toggleTopmost} className={cn("p-2 rounded-lg transition-all", isTopmost ? "text-primary bg-primary/10" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
             {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
           </button>
-          <button onClick={() => window.api.windowClose()} className="p-2 rounded-lg text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all">
-            <X className="w-4 h-4" />
-          </button>
+          <WindowControls
+            buttonClassName="p-2 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-all"
+            closeTitle="Close Lens"
+          />
         </div>
       </div>
 

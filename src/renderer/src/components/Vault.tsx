@@ -3,7 +3,6 @@ import {
   X,
   AlertCircle,
   Film,
-  Minus,
   Pin,
   PinOff,
   Book,
@@ -22,11 +21,11 @@ import {
   PanelLeft,
   PanelRight,
   Download,
-  Square,
   FilePlus
 } from 'lucide-react'
 import { ReactReader } from 'react-reader'
 import { cn } from '../lib/utils'
+import WindowControls from './WindowControls'
 
 function Vault(): React.JSX.Element {
   // New UI state
@@ -405,24 +404,7 @@ function Vault(): React.JSX.Element {
               >
                 {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
               </button>
-              <button
-                onClick={() => window.api.windowToggleMaximize()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-              >
-                <Square className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => window.api.windowMinimize()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => window.api.windowClose()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-red-500/10 hover:text-red-500"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <WindowControls closeTitle="Close Vault" />
             </div>
           </div>
         </div>

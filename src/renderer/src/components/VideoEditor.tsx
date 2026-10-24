@@ -14,11 +14,11 @@ import {
   Mic,
   AlertCircle,
   Sparkles,
-  Minus,
   Pin,
   PinOff
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import WindowControls from './WindowControls'
 
 interface VideoEditorProps {
   videoPath: string
@@ -499,7 +499,7 @@ export function VideoEditor({
             <div className="w-px h-8 bg-border/20 mx-2" />
 
             {/* Window Controls */}
-            <div className="flex items-center gap-1.5 align-middle">
+            <div className="flex items-center gap-1.5 align-middle no-drag">
               {toggleTopmost && (
                 <button
                   onClick={toggleTopmost}
@@ -514,20 +514,7 @@ export function VideoEditor({
                   {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
                 </button>
               )}
-              <button
-                onClick={() => window.api.windowMinimize()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-                title="Minimize Editor"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => window.api.windowClose()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
-                title="Shutdown Editor"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <WindowControls closeTitle="Close Video Note" />
             </div>
           </div>
         </div>

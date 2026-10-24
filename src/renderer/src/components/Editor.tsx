@@ -13,8 +13,6 @@ import {
   Type,
   Video,
   Play,
-  X,
-  Minus,
   Pin,
   PinOff,
   FolderOpen,
@@ -25,11 +23,11 @@ import {
   PanelLeft,
   PanelRight,
   Presentation,
-  FileType,
-  Square
+  FileType
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
+import WindowControls from './WindowControls'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
 import TurndownService from 'turndown'
@@ -328,7 +326,7 @@ function Editor(): React.JSX.Element {
 
     try {
       const html = editor.getHTML()
-      let textToSend = html
+      const textToSend = html
 
       let result
       if (format === 'pptx') {
@@ -732,27 +730,7 @@ function Editor(): React.JSX.Element {
                     >
                       {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
                     </button>
-                    <button
-                      onClick={() => window.api.windowToggleMaximize()}
-                      className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-                      title="Maximize"
-                    >
-                      <Square className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => window.api.windowMinimize()}
-                      className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-                      title="Minimize Editor"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => window.api.windowClose()}
-                      className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
-                      title="Shutdown Editor"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    <WindowControls closeTitle="Shutdown Editor" />
                   </div>
                 </div>
               </div>
@@ -803,27 +781,7 @@ function Editor(): React.JSX.Element {
               >
                 {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
               </button>
-              <button
-                onClick={() => window.api.windowToggleMaximize()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-                title="Maximize"
-              >
-                <Square className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => window.api.windowMinimize()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
-                title="Minimize Editor"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => window.api.windowClose()}
-                className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all shadow-sm"
-                title="Shutdown Editor"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <WindowControls closeTitle="Shutdown Editor" />
             </div>
             <div className="w-32 h-32 bg-muted/30 rounded-[3rem] border border-border/50 flex items-center justify-center group shadow-inner no-drag">
               <PenTool className="w-12 h-12 opacity-20 group-hover:opacity-40 transition-opacity" />
