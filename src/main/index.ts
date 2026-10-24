@@ -14,7 +14,7 @@ import {
   nativeImage,
   screen
 } from 'electron'
-import { join, relative, isAbsolute, dirname, basename } from 'path'
+import { join, relative, isAbsolute, dirname, basename, extname } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -1010,12 +1010,22 @@ app.whenReady().then(() => {
       await fs.mkdir(destDir, { recursive: true })
     }
 
+    const imported: string[] = []
     for (const filePath of filePaths) {
       const fileName = basename(filePath)
-      const destPath = join(destDir, fileName)
+      let destPath = join(destDir, fileName)
+      // Never overwrite existing vault files - deconflict with a numbered suffix
+      if (fsSync.existsSync(destPath)) {
+        const ext = extname(fileName)
+        const base = basename(fileName, ext)
+        let i = 1
+        while (fsSync.existsSync(join(destDir, `${base} (${i})${ext}`))) i++
+        destPath = join(destDir, `${base} (${i})${ext}`)
+      }
       await fs.copyFile(filePath, destPath)
+      imported.push(basename(destPath))
     }
-    return true
+    return { imported: imported.length, names: imported }
   })
 
   ipcMain.handle('media:clip-url', async (_, url: string) => {
@@ -1171,20 +1181,40 @@ app.whenReady().then(() => {
     }
   })
 
-  ipcMain.handle('export:pptx', async (_, params: { content: string; path: string }) => {
+  ipcMain.handle('export:pptx', async (event, params: { content: string; suggestedName: string }) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
     try {
-      await ExportService.exportToPptx(params.content, params.path, OMNI_ROOT)
-      return { success: true }
+      const options = {
+        title: 'Export to PowerPoint',
+        defaultPath: `${params.suggestedName || 'export'}.pptx`,
+        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
+      }
+      const { canceled, filePath } = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options)
+      if (canceled || !filePath) return { success: false, canceled: true }
+      await ExportService.exportToPptx(params.content, filePath, OMNI_ROOT)
+      return { success: true, path: filePath }
     } catch (e: any) {
       console.error('PPTX Export Failed:', e)
       return { success: false, error: e.message }
     }
   })
 
-  ipcMain.handle('export:docx', async (_, params: { content: string; path: string }) => {
+  ipcMain.handle('export:docx', async (event, params: { content: string; suggestedName: string }) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
     try {
-      await ExportService.exportToDocx(params.content, params.path, OMNI_ROOT)
-      return { success: true }
+      const options = {
+        title: 'Export to Word',
+        defaultPath: `${params.suggestedName || 'export'}.docx`,
+        filters: [{ name: 'Word', extensions: ['docx'] }]
+      }
+      const { canceled, filePath } = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options)
+      if (canceled || !filePath) return { success: false, canceled: true }
+      await ExportService.exportToDocx(params.content, filePath, OMNI_ROOT)
+      return { success: true, path: filePath }
     } catch (e: any) {
       console.error('DOCX Export Failed:', e)
       return { success: false, error: e.message }

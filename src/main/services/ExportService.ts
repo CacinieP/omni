@@ -1,5 +1,5 @@
 
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import path from 'path'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
@@ -79,6 +79,12 @@ export class ExportService {
      * Export Markdown to DOCX using Pandoc.
      */
     static async exportToDocx(markdown: string, outputPath: string, omniRoot: string): Promise<void> {
+        // Pre-flight: fail with an actionable message before writing anything
+        const check = spawnSync('pandoc', ['--version'], { encoding: 'utf-8' })
+        if (check.error || check.status !== 0) {
+            throw new Error('Pandoc not found. Install it from https://pandoc.org and make sure it is on PATH.')
+        }
+
         const tempFile = path.join(path.dirname(outputPath), `temp_export_${Date.now()}.md`)
         await fs.writeFile(tempFile, markdown)
 

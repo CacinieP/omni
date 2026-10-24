@@ -23,7 +23,8 @@ const api = {
     ipcRenderer.invoke('fs:rename-file', oldPath, newPath),
   deleteFile: (path: string) => ipcRenderer.invoke('fs:delete-file', path),
   showItemInFolder: (path: string) => ipcRenderer.invoke('fs:show-in-folder', path),
-  importFile: (targetDir: 'Library' | 'Notes') => ipcRenderer.invoke('fs:import-file', targetDir),
+  importFile: (targetDir: 'Library' | 'Notes') =>
+    ipcRenderer.invoke('fs:import-file', targetDir) as Promise<{ imported: number; names: string[] }>,
   pomodoroGetSettings: () => ipcRenderer.invoke('pomodoro:get-settings'),
   pomodoroUpdateSettings: (settings: any) =>
     ipcRenderer.invoke('pomodoro:update-settings', settings),
@@ -45,9 +46,9 @@ const api = {
   tagsUpdate: (mapping: any) => ipcRenderer.invoke('tags:update', mapping),
   appGetRoot: () => ipcRenderer.invoke('app:get-root'),
   appPickRoot: () => ipcRenderer.invoke('app:pick-root'),
-  exportPptx: (params: { content: string; path: string }) =>
+  exportPptx: (params: { content: string; suggestedName: string }) =>
     ipcRenderer.invoke('export:pptx', params),
-  exportDocx: (params: { content: string; path: string }) =>
+  exportDocx: (params: { content: string; suggestedName: string }) =>
     ipcRenderer.invoke('export:docx', params),
   exportFile: (path: string) => ipcRenderer.invoke('fs:export-file', path),
   aiClearKey: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:clear-key', section),

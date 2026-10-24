@@ -33,11 +33,11 @@ declare global {
       tagsGet: () => Promise<Record<string, string[]>>
       tagsUpdate: (mapping: Record<string, string[]>) => Promise<boolean>
       showItemInFolder: (path: string) => Promise<void>
-      importFile: (targetDir: 'Library' | 'Notes') => Promise<boolean>
+      importFile: (targetDir: 'Library' | 'Notes') => Promise<{ imported: number; names: string[] }>
       appGetRoot: () => Promise<string>
       appPickRoot: () => Promise<string | false>
-      exportPptx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
-      exportDocx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
+      exportPptx: (params: { content: string; suggestedName: string }) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>
+      exportDocx: (params: { content: string; suggestedName: string }) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>
       exportFile: (path: string) => Promise<boolean>
       aiClearKey: (section: 'vlm' | 'text') => Promise<boolean>
       aiTextChat: (messages: any[]) => Promise<string>
