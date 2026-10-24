@@ -514,25 +514,42 @@ app.whenReady().then(() => {
 
   // --- Pomodoro Summary Scheduler ---
 
+  // OpenAI-compatible base: users paste hosts with or without the version
+  // segment and sometimes the full /chat/completions path; normalize so
+  // {base}/chat/completions and {base}/models are always well-formed.
+  function normalizeApiBase(raw: string): string {
+    return raw
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/i, '')
+  }
+
   async function getSettings() {
+    const defaults = {
+      pomodoro: {
+        dailyTime: '22:00',
+        weeklyTime: '20:00',
+        weeklyDay: 0, // Sunday
+        lastDaily: '',
+        lastWeekly: ''
+      },
+      ai: {
+        vlm: { url: '', apiKey: '', modelName: '' },
+        text: { url: '', apiKey: '', modelName: '' },
+        asr: { localModelPath: '' }
+      }
+    }
     try {
       const data = await fs.readFile(join(OMNI_ROOT, 'Settings.json'), 'utf-8')
-      return JSON.parse(data)
-    } catch {
+      const parsed = JSON.parse(data)
+      // Merge over defaults so settings files written by older versions
+      // (missing ai/pomodoro sections) don't explode on first access.
       return {
-        pomodoro: {
-          dailyTime: '22:00',
-          weeklyTime: '20:00',
-          weeklyDay: 0, // Sunday
-          lastDaily: '',
-          lastWeekly: ''
-        },
-        ai: {
-          vlm: { url: '', apiKey: '', modelName: '' },
-          text: { url: '', apiKey: '', modelName: '' },
-          asr: { localModelPath: '' }
-        }
+        pomodoro: { ...defaults.pomodoro, ...(parsed?.pomodoro ?? {}) },
+        ai: { ...defaults.ai, ...(parsed?.ai ?? {}) }
       }
+    } catch {
+      return defaults
     }
   }
 
@@ -598,6 +615,39 @@ app.whenReady().then(() => {
     return true
   })
 
+  // Detect available models on an OpenAI-compatible endpoint (GET /models).
+  ipcMain.handle('ai:list-models', async (_, section: 'vlm' | 'text') => {
+    const settings = await getSettings()
+    const config = (settings.ai as any)?.[section]
+    if (!config?.url || !config?.apiKey) {
+      throw new Error('Missing endpoint URL or API key')
+    }
+    const base = normalizeApiBase(config.url)
+    try {
+      const response = await fetch(`${base}/models`, {
+        headers: { Authorization: `Bearer ${config.apiKey}` },
+        signal: AbortSignal.timeout(15000)
+      })
+      if (!response.ok) {
+        const errorText = (await response.text()).slice(0, 300)
+        throw new Error(`HTTP ${response.status}: ${errorText || response.statusText}`)
+      }
+      const data: any = await response.json()
+      const models: string[] = (data?.data ?? data?.models ?? [])
+        .map((m: any) => (typeof m === 'string' ? m : m?.id ?? m?.name))
+        .filter(Boolean)
+      if (models.length === 0) {
+        throw new Error('Endpoint returned no models (not OpenAI-compatible?)')
+      }
+      return models.sort()
+    } catch (e: any) {
+      if (e.name === 'TimeoutError' || e.name === 'AbortError') {
+        throw new Error('Request timed out (15s) — check the endpoint URL')
+      }
+      throw new Error(e?.message || 'Model detection failed')
+    }
+  })
+
   ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
     const settings = await getSettings()
     const config = settings.ai.vlm
@@ -611,12 +661,13 @@ app.whenReady().then(() => {
       const fileBuffer = await fs.readFile(fullPath)
       const base64Image = fileBuffer.toString('base64')
 
-      const response = await fetch(`${config.url}/chat/completions`, {
+      const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.apiKey}`
         },
+        signal: AbortSignal.timeout(120000),
         body: JSON.stringify({
           model: config.modelName || 'gpt-4o',
           messages: [
@@ -655,12 +706,13 @@ app.whenReady().then(() => {
     }
 
     try {
-      const response = await fetch(`${config.url}/chat/completions`, {
+      const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.apiKey}`
         },
+        signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
           model: config.modelName || 'gpt-4o',
           messages: messages
@@ -1035,12 +1087,13 @@ app.whenReady().then(() => {
     if (!config.url || !config.apiKey) return 'AI Not Configured'
 
     try {
-      const response = await fetch(`${config.url}/chat/completions`, {
+      const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.apiKey}`
         },
+        signal: AbortSignal.timeout(60000),
         body: JSON.stringify({
           model: config.modelName || 'gpt-4o',
           messages: [{ role: 'user', content: `Summarize this text concisely:\n\n${text}` }]

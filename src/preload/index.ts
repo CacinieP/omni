@@ -21,6 +21,7 @@ const api = {
     ipcRenderer.invoke('pomodoro:update-settings', settings),
   aiGetSettings: () => ipcRenderer.invoke('ai:get-settings'),
   aiUpdateSettings: (settings: any) => ipcRenderer.invoke('ai:update-settings', settings),
+  aiListModels: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:list-models', section),
   aiVlmOCR: (filePath: string) => ipcRenderer.invoke('ai:vlm-ocr', filePath),
   aiAsrTranscribe: (videoPath: string) => ipcRenderer.invoke('ai:asr-transcribe', videoPath),
   aiTextChat: (messages: any[]) => ipcRenderer.invoke('ai:text-chat', messages),

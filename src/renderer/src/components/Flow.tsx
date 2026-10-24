@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Settings,
   ChevronLeft,
+  Loader2,
   Pin,
   PinOff,
   Sun,
@@ -57,6 +58,9 @@ function Flow(): React.JSX.Element {
     asr: { localModelPath: '' }
   })
   const [activeTab, setActiveTab] = useState<'pomodoro' | 'ai' | 'storage' | 'lens'>('pomodoro')
+  const [modelDetect, setModelDetect] = useState<
+    Record<'vlm' | 'text', { loading?: boolean; models?: string[]; error?: string }>
+  >({ vlm: {}, text: {} })
   const [lensAudioSource, setLensAudioSource] = useState<'mic' | 'system' | 'mixed' | 'none'>(
     () => (localStorage.getItem('omni-lens-audio') as any) || 'mic'
   )
@@ -154,6 +158,57 @@ function Flow(): React.JSX.Element {
     }
     setAiSettings(newSettings)
     await window.api.aiUpdateSettings(newSettings)
+  }
+
+  const detectModels = async (section: 'vlm' | 'text') => {
+    setModelDetect((s) => ({ ...s, [section]: { loading: true } }))
+    try {
+      const models = await window.api.aiListModels(section)
+      setModelDetect((s) => ({ ...s, [section]: { models } }))
+    } catch (e: any) {
+      setModelDetect((s) => ({ ...s, [section]: { error: e.message } }))
+    }
+  }
+
+  const renderModelDetect = (section: 'vlm' | 'text') => {
+    const state = modelDetect[section]
+    const currentModel = (aiSettings[section] as { modelName?: string })?.modelName
+    return (
+      <div className="space-y-2">
+        <button
+          onClick={() => detectModels(section)}
+          disabled={state.loading}
+          className="w-full py-1.5 text-[10px] font-bold uppercase tracking-wider rounded border border-border/40 text-muted-foreground hover:text-foreground hover:border-primary/50 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
+          title="List models from this OpenAI-compatible endpoint"
+        >
+          {state.loading && <Loader2 className="w-3 h-3 animate-spin" />}
+          {state.loading ? 'Detecting…' : 'Detect Models'}
+        </button>
+        {state.error && <p className="text-[10px] text-red-500 break-all leading-relaxed">{state.error}</p>}
+        {state.models && state.models.length > 0 && (
+          <div className="max-h-32 overflow-y-auto custom-scrollbar border border-border/40 rounded-lg divide-y divide-border/30">
+            {state.models.map((m) => (
+              <button
+                key={m}
+                onClick={() => saveAiSettings(section, { modelName: m })}
+                className={cn(
+                  'w-full text-left px-2 py-1.5 text-[10px] font-mono truncate transition-colors',
+                  currentModel === m
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                )}
+                title={m}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        )}
+        {state.models && state.models.length === 0 && (
+          <p className="text-[10px] text-muted-foreground">No models returned.</p>
+        )}
+      </div>
+    )
   }
 
   const finishSession = async () => {
@@ -834,8 +889,8 @@ function Flow(): React.JSX.Element {
                           VLM (OCR/Vision)
                         </label>
                         <input
-                          placeholder="Endpoint URL"
-                          title="AI Service URL"
+                          placeholder="Endpoint URL (OpenAI-compatible)"
+                          title="OpenAI-compatible base URL, e.g. https://api.openai.com/v1"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={aiSettings.vlm.url}
                           onChange={(e) => saveAiSettings('vlm', { url: e.target.value })}
@@ -855,14 +910,15 @@ function Flow(): React.JSX.Element {
                           value={aiSettings.vlm.modelName}
                           onChange={(e) => saveAiSettings('vlm', { modelName: e.target.value })}
                         />
+                        {renderModelDetect('vlm')}
                       </div>
                       <div className="space-y-3">
                         <label className="text-[10px] font-bold text-muted-foreground uppercase">
                           General Intelligence
                         </label>
                         <input
-                          placeholder="Endpoint URL"
-                          title="General Chat API Hook"
+                          placeholder="Endpoint URL (OpenAI-compatible)"
+                          title="OpenAI-compatible base URL, e.g. https://api.openai.com/v1"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={aiSettings.text.url}
                           onChange={(e) => saveAiSettings('text', { url: e.target.value })}
@@ -882,6 +938,7 @@ function Flow(): React.JSX.Element {
                           value={aiSettings.text.modelName}
                           onChange={(e) => saveAiSettings('text', { modelName: e.target.value })}
                         />
+                        {renderModelDetect('text')}
                       </div>
                     </div>
                     <div className="pt-4 border-t border-border">
@@ -895,6 +952,11 @@ function Flow(): React.JSX.Element {
                         value={aiSettings.asr.localModelPath}
                         onChange={(e) => saveAiSettings('asr', { localModelPath: e.target.value })}
                       />
+                      <p className="text-[10px] text-muted-foreground leading-relaxed mt-3">
+                        Both engines accept any OpenAI-compatible endpoint (base URL including the
+                        version segment, e.g. https://api.openai.com/v1). "Detect Models" queries
+                        GET /models and lets you pick from the returned list.
+                      </p>
                     </div>
                   </div>
                 )}
