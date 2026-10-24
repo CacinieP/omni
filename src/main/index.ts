@@ -555,9 +555,9 @@ app.whenReady().then(() => {
         lastWeekly: ''
       },
       ai: {
-        vlm: { url: '', apiKey: '', modelName: '' },
+        vlm: { url: '', apiKey: '', modelName: '', ocrPrompt: '' },
         text: { url: '', apiKey: '', modelName: '' },
-        asr: { localModelPath: '' }
+        asr: { enginePath: '', modelPath: '', language: '' }
       }
     }
     try {
@@ -570,14 +570,25 @@ app.whenReady().then(() => {
         ai: { ...defaults.ai, ...(parsed?.ai ?? {}) }
       }
       // Migrate legacy plaintext keys out of the vault into the encrypted store
+      // and drop the apiKey field from the file entirely (empty or not).
       let migrated = false
       for (const section of ['vlm', 'text'] as const) {
-        const legacy = (merged.ai as any)[section]?.apiKey
-        if (legacy) {
-          await secretStore.setKey(section, legacy)
-          delete (merged.ai as any)[section].apiKey
+        const sectionData = (merged.ai as any)[section] ?? {}
+        if (typeof sectionData.apiKey === 'string' && sectionData.apiKey !== '') {
+          await secretStore.setKey(section, sectionData.apiKey)
           migrated = true
         }
+        if ('apiKey' in sectionData) {
+          delete sectionData.apiKey
+          migrated = true
+        }
+      }
+      // Legacy single-field ASR setting held the engine executable path
+      const asrLegacy = merged.ai.asr as any
+      if (asrLegacy?.localModelPath) {
+        if (!asrLegacy.enginePath) asrLegacy.enginePath = asrLegacy.localModelPath
+        delete asrLegacy.localModelPath
+        migrated = true
       }
       if (migrated) {
         await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(merged, null, 2))
@@ -645,6 +656,7 @@ app.whenReady().then(() => {
       vlm: {
         url: ai.vlm?.url ?? '',
         modelName: ai.vlm?.modelName ?? '',
+        ocrPrompt: ai.vlm?.ocrPrompt ?? '',
         hasKey: await secretStore.hasKey('vlm'),
         keyHint: await secretStore.keyHint('vlm')
       },
@@ -654,7 +666,11 @@ app.whenReady().then(() => {
         hasKey: await secretStore.hasKey('text'),
         keyHint: await secretStore.keyHint('text')
       },
-      asr: { localModelPath: ai.asr?.localModelPath ?? '' }
+      asr: {
+        enginePath: ai.asr?.enginePath ?? '',
+        modelPath: ai.asr?.modelPath ?? '',
+        language: ai.asr?.language ?? ''
+      }
     }
   })
 
@@ -673,6 +689,7 @@ app.whenReady().then(() => {
       delete data.hasKey
       delete data.keyHint
     }
+    if (incoming.asr) delete incoming.asr.localModelPath
     settings.ai = { ...settings.ai, ...incoming }
     await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
@@ -712,6 +729,11 @@ app.whenReady().then(() => {
     }
   })
 
+  ipcMain.handle('ai:clear-key', async (_, section: 'vlm' | 'text') => {
+    await secretStore.deleteKey(section)
+    return true
+  })
+
   ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
     const settings = await getSettings()
     const config = settings.ai.vlm
@@ -741,7 +763,9 @@ app.whenReady().then(() => {
               content: [
                 {
                   type: 'text',
-                  text: 'Extract all text from this image. If it is code, return ONLY the code. Use markdown.'
+                  text:
+                    config.ocrPrompt ||
+                    'Extract all text from this image, preserving the original language (中文内容用中文输出). If it is code, return ONLY the code. Use markdown.'
                 },
                 { type: 'image_url', image_url: { url: `data:image/png;base64,${base64Image}` } }
               ]
@@ -759,7 +783,7 @@ app.whenReady().then(() => {
       return data.choices?.[0]?.message?.content || 'No text found.'
     } catch (e: any) {
       console.error('VLM OCR Failed:', e)
-      return `OCR Error: ${e.message}`
+      throw new Error(`OCR failed: ${e.message}`)
     }
   })
 
@@ -801,14 +825,15 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:asr-transcribe', async (_, videoPath: string) => {
     const settings = await getSettings()
     const config = settings.ai.asr
-    if (!config.localModelPath) {
-      throw new Error('ASR Model path missing in Settings > AI Models')
+    if (!config.enginePath) {
+      throw new Error('ASR engine path missing in Settings > AI Models')
     }
 
+    let audioPath: string | null = null
     try {
       const cleanPath = videoPath.replace('atom://', '')
       const fullVideoPath = validatePath(cleanPath)
-      const audioPath = fullVideoPath.replace(/\.[^/.]+$/, '') + '_temp.wav'
+      audioPath = fullVideoPath.replace(/\.[^/.]+$/, '') + '_temp.wav'
 
       const execFileAsync = promisify(execFile)
 
@@ -830,21 +855,22 @@ app.whenReady().then(() => {
         throw new Error('FFmpeg failed or not found. Please install FFmpeg to use ASR features.')
       }
 
-      // 2. Transcribe
-      // Defaulting to a common CLI pattern. Customize if needed.
-      const { stdout } = await execFileAsync(config.localModelPath, [
+      // 2. Transcribe (whisper.cpp: -m model, -f audio, -l language)
+      const args = [
+        ...(config.modelPath ? ['-m', config.modelPath] : []),
         '-f',
         audioPath,
+        ...(config.language ? ['-l', config.language] : []),
         '--no-timestamps'
-      ])
-
-      // Cleanup
-      await fs.unlink(audioPath).catch(() => { })
+      ]
+      const { stdout } = await execFileAsync(config.enginePath, args)
 
       return stdout || 'No speech detected.'
     } catch (e: any) {
       console.error('ASR Transcription Failed:', e)
-      return `Transcription Error: ${e.message}`
+      throw new Error(`Transcription failed: ${e.message}`)
+    } finally {
+      if (audioPath) await fs.unlink(audioPath).catch(() => { })
     }
   })
 
@@ -1145,7 +1171,7 @@ app.whenReady().then(() => {
     }
   })
 
-  ipcMain.handle('export:pptx', async (_, params: { content: string; path: string; useAi: boolean }) => {
+  ipcMain.handle('export:pptx', async (_, params: { content: string; path: string }) => {
     try {
       await ExportService.exportToPptx(params.content, params.path, OMNI_ROOT)
       return { success: true }
@@ -1165,33 +1191,6 @@ app.whenReady().then(() => {
     }
   })
 
-  ipcMain.handle('ai:summarize', async (_, text: string) => {
-    // Placeholder for AI summarization logic
-    // Ideally this would reuse the ai:text-chat logic with a summarization prompt
-    const settings = await getSettings()
-    const config = settings.ai.text
-    const apiKey = await secretStore.getKey('text')
-    if (!config.url || !apiKey) return 'AI Not Configured'
-
-    try {
-      const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
-        },
-        signal: AbortSignal.timeout(60000),
-        body: JSON.stringify({
-          model: config.modelName || 'gpt-4o',
-          messages: [{ role: 'user', content: `Summarize this text concisely:\n\n${text}` }]
-        })
-      })
-      const data: any = await response.json()
-      return data.choices?.[0]?.message?.content || 'No summary generated.'
-    } catch (e: any) {
-      return `Summarization Error: ${e.message}`
-    }
-  })
 
 
 

@@ -62,6 +62,13 @@ export class SecretStore {
     return Boolean((await this.load())[section])
   }
 
+  async deleteKey(section: string): Promise<void> {
+    const store = await this.load()
+    delete store[section]
+    delete store[`${section}Encrypted`]
+    await this.persist(store)
+  }
+
   // test hook used by scripts only
   get filePath(): string {
     return this.file

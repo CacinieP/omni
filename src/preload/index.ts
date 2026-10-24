@@ -45,12 +45,12 @@ const api = {
   tagsUpdate: (mapping: any) => ipcRenderer.invoke('tags:update', mapping),
   appGetRoot: () => ipcRenderer.invoke('app:get-root'),
   appPickRoot: () => ipcRenderer.invoke('app:pick-root'),
-  exportPptx: (params: { content: string; path: string; useAi: boolean }) =>
+  exportPptx: (params: { content: string; path: string }) =>
     ipcRenderer.invoke('export:pptx', params),
   exportDocx: (params: { content: string; path: string }) =>
     ipcRenderer.invoke('export:docx', params),
   exportFile: (path: string) => ipcRenderer.invoke('fs:export-file', path),
-  aiSummarize: (text: string) => ipcRenderer.invoke('ai:summarize', text)
+  aiClearKey: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:clear-key', section),
 }
 
 if (process.contextIsolated) {

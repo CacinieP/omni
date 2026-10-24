@@ -15,10 +15,9 @@ declare global {
       tagsUpdate: (mapping: Record<string, string[]>) => Promise<boolean>
       appGetRoot: () => Promise<string>
       appPickRoot: () => Promise<string | false>
-      exportPptx: (params: { content: string; path: string; useAi: boolean }) => Promise<{ success: boolean; path?: string; error?: string }>
+      exportPptx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
       exportDocx: (params: { content: string; path: string }) => Promise<{ success: boolean; path?: string; error?: string }>
       exportFile: (path: string) => Promise<boolean>
-      aiSummarize: (text: string) => Promise<string>
     }
   }
 }
