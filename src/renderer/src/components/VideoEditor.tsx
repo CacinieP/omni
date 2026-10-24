@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useMemo } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import {
@@ -14,6 +14,7 @@ import {
   Mic,
   AlertCircle,
   Sparkles,
+  History,
   Pin,
   PinOff
 } from 'lucide-react'
@@ -42,6 +43,8 @@ export function VideoEditor({
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [snapshots, setSnapshots] = useState<string[]>([])
+  const [snapshotTimes, setSnapshotTimes] = useState<Record<string, number>>({})
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [playbackRate, setPlaybackRate] = useState(1)
   const [snapshotMode, setSnapshotMode] = useState<'full' | 'area'>('full')
   const [isSelecting, setIsSelecting] = useState(false)
@@ -167,6 +170,29 @@ export function VideoEditor({
     }
   }, [editor])
 
+  // Timestamped records (transcripts / OCR / snapshots) in the note, for the jump panel
+  const historyEntries = useMemo(() => {
+    if (!editor) return []
+    const found: { time: number; label: string }[] = []
+    const seen = new Set<number>()
+    editor.state.doc.descendants((node) => {
+      const text = node.isText ? node.text : node.textContent
+      if (!text) return
+      const re = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(text)) !== null) {
+        const h = m[1] ? parseInt(m[1], 10) : 0
+        const t = h * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10)
+        if (seen.has(t)) continue
+        seen.add(t)
+        const before = text.slice(0, m.index).trim()
+        const label = (before || text).replace(/\s+/g, ' ').slice(0, 60)
+        found.push({ time: t, label })
+      }
+    })
+    return found.sort((a, b) => a.time - b.time)
+  }, [editor, editor?.state.doc])
+
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60)
     const s = Math.floor(seconds % 60)
@@ -202,13 +228,14 @@ export function VideoEditor({
     setIsSelecting(false)
   }
 
-  const runOCR = async (snapPath: string) => {
+  const runOCR = async (snapPath: string, videoTime?: number) => {
     setOcrLoading(snapPath)
     try {
       const result = await window.api.aiVlmOCR(snapPath)
       if (result && editor) {
+        const stamp = videoTime != null ? ` @ [${formatTime(videoTime)}]` : ''
         editor.commands.insertContent(
-          `\n<blockquote class="border-l-4 border-primary/40 bg-primary/5 p-4 rounded-r-xl my-4"><strong>OCR EXTRACTION</strong><br/>${result}</blockquote>\n`
+          `\n<blockquote class="border-l-4 border-primary/40 bg-primary/5 p-4 rounded-r-xl my-4"><strong>OCR EXTRACTION${stamp}</strong><br/>${result}</blockquote>\n`
         )
       }
     } catch (e) {
@@ -224,7 +251,7 @@ export function VideoEditor({
       const result = await window.api.aiAsrTranscribe(videoPath)
       if (result && editor) {
         editor.commands.insertContent(
-          `\n<div class="bg-muted/30 p-8 rounded-[2rem] border border-border/50 my-6"><strong>INTELLIGENT TRANSCRIPT</strong><p class="mt-4 leading-relaxed opacity-80">${result}</p></div>\n`
+          `\n<div class="bg-muted/30 p-8 rounded-[2rem] border border-border/50 my-6"><strong>INTELLIGENT TRANSCRIPT</strong><p class="text-[10px] font-mono opacity-60">CAPTURED AT [${formatTime(videoRef.current?.currentTime ?? 0)}]</p><p class="mt-4 leading-relaxed opacity-80">${result}</p></div>\n`
         )
       }
     } catch (e) {
@@ -293,9 +320,10 @@ export function VideoEditor({
       const fileName = `${assetFolder}/Snap-${Date.now()}.png`
       await window.api.writeBuffer(fileName, buffer)
       setSnapshots((prev) => [fileName, ...prev])
+      setSnapshotTimes((prev) => ({ ...prev, [fileName]: video.currentTime }))
       if (editor) {
         editor.commands.insertContent(
-          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${fileName}" alt="Snapshot" class="w-full" /></div>\n`
+          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${fileName}" alt="Snapshot" class="w-full" /><p class="text-[10px] font-mono text-muted-foreground mt-2">SNAPSHOT [${formatTime(video.currentTime)}]</p></div>\n`
         )
       }
       setSelection(null)
@@ -311,7 +339,7 @@ export function VideoEditor({
     try {
       const text = await window.api.aiAsrTranscribe(videoPath)
       if (editor) {
-        const timestamp = new Date().toLocaleTimeString()
+        const timestamp = formatTime(videoRef.current?.currentTime ?? 0)
         editor.commands.focus('end')
         editor.commands.insertContent(`
           <h3>🎙️ Transcript [${timestamp}]</h3>
@@ -328,7 +356,28 @@ export function VideoEditor({
   }
 
   return (
-    <div className="flex h-full bg-background text-foreground overflow-hidden">
+    <div className="flex h-full bg-background text-foreground overflow-hidden relative">
+      {historyOpen && (
+        <div className="absolute top-[72px] left-6 w-96 max-h-80 overflow-y-auto custom-scrollbar bg-card border border-border/50 rounded-2xl shadow-2xl z-50 p-2 space-y-1">
+          {historyEntries.length === 0 && (
+            <p className="text-[10px] text-muted-foreground px-2 py-1">No timestamped records in this note yet.</p>
+          )}
+          {historyEntries.map((e) => (
+            <button
+              key={e.time}
+              onClick={() => {
+                seekTo(e.time)
+                setHistoryOpen(false)
+              }}
+              className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-muted transition-colors"
+              title={`Jump to ${formatTime(e.time)}`}
+            >
+              <span className="font-mono text-[10px] font-black text-primary">[{formatTime(e.time)}]</span>
+              <span className="ml-2 text-[10px] text-muted-foreground">{e.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {/* Video Stage */}
       <div className="flex-1 flex flex-col bg-matte-black relative group min-w-0">
         <div className="flex-1 relative flex items-center justify-center transition-all duration-700">
@@ -531,6 +580,18 @@ export function VideoEditor({
           </button>
 
           <button
+            onClick={() => setHistoryOpen((o) => !o)}
+            className={cn(
+              'flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm bg-card',
+              historyOpen ? 'border-primary/50 text-primary' : 'text-muted-foreground hover:border-primary/50'
+            )}
+            title="Jump to transcript / OCR / snapshot entries"
+          >
+            <History className="w-4 h-4" />
+            <span>History</span>
+          </button>
+
+          <button
             onClick={handleTranscribe}
             disabled={asrLoading}
             className={cn(
@@ -640,7 +701,7 @@ export function VideoEditor({
                       <ImageIcon className="w-3 h-3" />
                     </button>
                     <button
-                      onClick={() => runOCR(snap)}
+                      onClick={() => runOCR(snap, snapshotTimes[snap])}
                       className={cn(
                         'bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-lg transition-all',
                         ocrLoading === snap && 'animate-pulse'
