@@ -972,7 +972,7 @@ app.whenReady().then(() => {
   setTimeout(() => {
     if (splash && !splash.isDestroyed()) splash.close()
     toggleFlowWindow()
-  }, 2000)
+  }, 800)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) flowWindow = createFlowWindow()
