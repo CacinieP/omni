@@ -85,6 +85,22 @@ function Editor(): React.JSX.Element {
   const [aiPrompt, setAiPrompt] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiError, setAiError] = useState('')
+  const aiRef = useRef<HTMLDivElement>(null)
+  const exportRef = useRef<HTMLDivElement>(null)
+
+  // Click-outside closes the AI / Export popovers so they never linger over
+  // the toolbar / window controls.
+  useEffect(() => {
+    if (!aiOpen && !exportMenuOpen) return
+    const onDown = (e: MouseEvent): void => {
+      const t = e.target as Node
+      if (aiOpen && aiRef.current && !aiRef.current.contains(t)) setAiOpen(false)
+      if (exportMenuOpen && exportRef.current && !exportRef.current.contains(t))
+        setExportMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [aiOpen, exportMenuOpen])
 
   // Editor setup
   const editor = useEditor({
@@ -792,7 +808,7 @@ function Editor(): React.JSX.Element {
                   </button>
 
                   {/* AI Assist */}
-                  <div className="relative inline-block text-left no-drag">
+                  <div className="relative inline-block text-left no-drag" ref={aiRef}>
                     <button
                       onClick={() => setAiOpen(!aiOpen)}
                       className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"
@@ -847,7 +863,7 @@ function Editor(): React.JSX.Element {
                   </div>
 
                   {/* Export Menu */}
-                  <div className="relative inline-block text-left no-drag">
+                  <div className="relative inline-block text-left no-drag" ref={exportRef}>
                     <button
                       onClick={() => setExportMenuOpen(!exportMenuOpen)}
                       className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"

@@ -537,22 +537,22 @@ export function VideoEditor({
                 {videoName}
               </h3>
             </div>
-            <div className="flex bg-muted/50 rounded-xl p-1 border border-border/30 shadow-inner w-fit">
-              {[1, 1.5, 2, 3].map((rate) => (
-                <button
-                  key={rate}
-                  onClick={() => updatePlaybackRate(rate)}
-                  className={cn(
-                    'px-3 py-1 rounded-lg text-[10px] font-black transition-all',
-                    playbackRate === rate
-                      ? 'bg-primary text-primary-foreground shadow-lg'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  title={`Set Speed to ${rate}x`}
-                >
-                  {rate}x
-                </button>
-              ))}
+            <div className="flex items-center gap-2">
+              <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">
+                Speed
+              </span>
+              <select
+                value={playbackRate}
+                onChange={(e) => updatePlaybackRate(parseFloat(e.target.value))}
+                className="bg-muted/50 border border-border/30 rounded-lg px-2 py-1 text-[10px] font-black outline-none focus:border-primary/50 cursor-pointer"
+                title="Playback speed"
+              >
+                {[1, 1.5, 2, 3].map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate}x
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
