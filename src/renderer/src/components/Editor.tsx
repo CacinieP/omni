@@ -579,13 +579,6 @@ function Editor(): React.JSX.Element {
             >
               <FilePlus className="w-5 h-5" />
             </button>
-            <button
-              onClick={() => setClipModal({ ...clipModal, show: true })}
-              className="p-2 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
-              title="Intelligence Capture"
-            >
-              <Globe className="w-5 h-5" />
-            </button>
           </div>
         </div>
 
