@@ -150,6 +150,16 @@ function Flow(): React.JSX.Element {
     fetchAllFiles()
   }, [fetchAllFiles])
 
+  // Notes created/renamed in OTHER windows (Editor/Vault) must show up here:
+  // refresh the file list whenever the Flow window regains focus.
+  useEffect(() => {
+    const onFocus = () => {
+      void fetchAllFiles()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [fetchAllFiles])
+
   useEffect(() => {
     if (!query || query.length < 2) {
       setSearchResults([])

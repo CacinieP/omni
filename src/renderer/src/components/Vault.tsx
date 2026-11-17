@@ -136,6 +136,19 @@ function Vault(): React.JSX.Element {
     }
   }, [])
 
+  // Pick up files created/imported in other windows when this one refocuses.
+  const loadLibraryRef = useRef(loadLibrary)
+  useEffect(() => {
+    loadLibraryRef.current = loadLibrary
+  })
+  useEffect(() => {
+    const onFocus = () => {
+      void loadLibraryRef.current()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
   const handleImport = async () => {
     const targetDir = section === 'notebooks' ? 'Notes' : 'Library'
     const success = await window.api.importFile(targetDir)
