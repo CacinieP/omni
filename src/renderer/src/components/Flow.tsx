@@ -676,25 +676,25 @@ function Flow(): React.JSX.Element {
           </div>
 
           {/* Search / Command Bar */}
-          <div className="flex items-center px-8 py-6 border-b border-border/30 drag shrink-0 bg-card gap-4">
+          <div className="flex items-center px-4 sm:px-8 py-4 sm:py-6 border-b border-border/30 drag shrink-0 bg-card gap-2 sm:gap-4">
             {/* Import Button */}
             <button
               onClick={async () => {
                 const res = await window.api.importFile('Library')
                 if (res && res.imported > 0) await fetchAllFiles()
               }}
-              className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95"
+              className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95 shrink-0"
               title="Import to Vault"
             >
               <Upload className="w-5 h-5" />
             </button>
 
-            <div title="Omni Search Engaged">
-              <Search className="w-6 h-6 text-primary mr-4 opacity-80" />
+            <div title="Omni Search Engaged" className="shrink-0">
+              <Search className="w-6 h-6 text-primary mr-1 sm:mr-4 opacity-80" />
             </div>
             <input
               autoFocus
-              className="flex-1 bg-transparent border-none outline-none text-2xl font-light tracking-tighter placeholder-muted-foreground/20 transition-all focus:placeholder-transparent no-drag"
+              className="flex-1 min-w-0 bg-transparent border-none outline-none text-lg sm:text-2xl font-light tracking-tighter placeholder-muted-foreground/20 transition-all focus:placeholder-transparent no-drag"
               placeholder="Command Omni..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -867,7 +867,7 @@ function Flow(): React.JSX.Element {
             {/* Settings Panel */}
             {showSettings && (
               <div className="p-6 bg-card/50 border-b border-border animate-in slide-in-from-right-4 duration-300 max-h-[450px] overflow-auto custom-scrollbar">
-                <div className="flex items-center gap-6 mb-8 border-b border-border pb-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-8 border-b border-border pb-2">
                   <button
                     onClick={() => setShowSettings(false)}
                     className="p-1 hover:bg-muted rounded text-muted-foreground transition-colors"
@@ -1285,7 +1285,7 @@ function Flow(): React.JSX.Element {
               {/* Focus Card */}
               <div
                 className={cn(
-                  'group flex items-center gap-6 p-6 rounded-[2.5rem] border border-border/50 hover:border-primary/50 cursor-pointer transition-all duration-300',
+                  'group flex items-center gap-3 sm:gap-6 p-4 sm:p-6 rounded-[2.5rem] border border-border/50 hover:border-primary/50 cursor-pointer transition-all duration-300',
                   isTimerRunning
                     ? 'bg-primary text-primary-foreground shadow-2xl shadow-primary/20'
                     : 'bg-muted/30 hover:bg-muted/50'
@@ -1293,23 +1293,23 @@ function Flow(): React.JSX.Element {
                 onClick={toggleTimer}
                 title={isTimerRunning ? 'Terminate Focus Session' : 'Initialize Focus Mode'}
               >
-                <div className="w-20 h-20 rounded-[2rem] bg-card flex items-center justify-center text-primary group-hover:scale-110 transition-transform shadow-xl">
+                <div className="w-14 h-14 sm:w-20 sm:h-20 shrink-0 rounded-[2rem] bg-card flex items-center justify-center text-primary group-hover:scale-110 transition-transform shadow-xl">
                   {isTimerRunning ? (
-                    <CheckCircle2 className="w-10 h-10" />
+                    <CheckCircle2 className="w-8 h-8 sm:w-10 sm:h-10" />
                   ) : (
-                    <Clock className="w-10 h-10" />
+                    <Clock className="w-8 h-8 sm:w-10 sm:h-10" />
                   )}
                 </div>
-                <div className="flex-1">
-                  <h3 className="text-2xl font-black uppercase tracking-widest leading-none mb-2">
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-lg sm:text-2xl font-black uppercase tracking-widest leading-none mb-2 truncate">
                     {isTimerRunning ? timerSetup.task : 'System Focus Hub'}
                   </h3>
-                  <div className="flex items-center gap-4">
-                    <span className="text-4xl font-light tracking-tighter tabular-nums opacity-90">
+                  <div className="flex items-center gap-2 sm:gap-4">
+                    <span className="text-2xl sm:text-4xl font-light tracking-tighter tabular-nums opacity-90 shrink-0">
                       {formatTime(timer)}
                     </span>
-                    <div className="h-4 w-px bg-current opacity-30" />
-                    <span className="text-[10px] font-black uppercase tracking-[0.3em] opacity-60">
+                    <div className="h-4 w-px bg-current opacity-30 shrink-0" />
+                    <span className="text-[10px] font-black uppercase tracking-[0.3em] opacity-60 truncate">
                       {isTimerRunning ? 'Session Engaged' : 'Operational Status: Ready'}
                     </span>
                   </div>

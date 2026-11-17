@@ -911,7 +911,7 @@ function Vault(): React.JSX.Element {
             </button>
 
             <div className="relative w-full max-w-7xl aspect-video bg-black rounded-[2.5rem] shadow-[0_64px_128px_-32px_rgba(0,0,0,0.8)] border border-primary/20 overflow-hidden ring-1 ring-white/5 animate-in zoom-in-95 duration-500">
-              <div className="absolute top-6 left-6 z-10 flex bg-card/30 backdrop-blur-2xl rounded-2xl p-2 border border-border/30 shadow-2xl">
+              <div className="absolute top-6 left-6 z-10 flex flex-wrap max-w-[calc(100%-7rem)] bg-card/30 backdrop-blur-2xl rounded-2xl p-2 border border-border/30 shadow-2xl">
                 {[1, 1.25, 1.5, 2, 2.5, 3].map((rate) => (
                   <button
                     key={rate}

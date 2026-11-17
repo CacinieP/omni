@@ -460,10 +460,10 @@ export function VideoEditor({
         )}
 
         {/* Video Controls Overlay */}
-        <div className="absolute bottom-0 inset-x-0 h-24 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-end px-6 pb-6 gap-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-30 pointer-events-none">
+        <div className="absolute bottom-0 inset-x-0 h-24 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-end px-3 pb-6 gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 z-30 pointer-events-none">
           <button
             onClick={togglePlay}
-            className="w-10 h-10 flex items-center justify-center hover:bg-white/20 rounded-full text-white transition-all pointer-events-auto backdrop-blur-sm"
+            className="w-10 h-10 shrink-0 flex items-center justify-center hover:bg-white/20 rounded-full text-white transition-all pointer-events-auto backdrop-blur-sm"
           >
             {isPlaying ? (
               <span className="w-3 h-3 block border-l-2 border-r-2 border-white" />
@@ -472,8 +472,8 @@ export function VideoEditor({
             )}
           </button>
 
-          <div className="flex-1 flex items-center gap-4 pb-2 pointer-events-auto">
-            <span className="text-xs font-mono font-medium text-white/90 w-12 text-right drop-shadow-md">
+          <div className="flex-1 min-w-0 flex items-center gap-2 pb-2 pointer-events-auto">
+            <span className="text-[10px] font-mono font-medium text-white/90 w-10 text-right drop-shadow-md shrink-0">
               {formatTime(currentTime)}
             </span>
             <div className="flex-1 h-1.5 relative flex items-center group/slider bg-white/20 rounded-full cursor-pointer hover:h-2.5 transition-all backdrop-blur-sm">
@@ -511,7 +511,7 @@ export function VideoEditor({
                 }}
               />
             </div>
-            <span className="text-xs font-mono font-medium text-white/90 w-12 drop-shadow-md">
+            <span className="text-[10px] font-mono font-medium text-white/90 w-10 drop-shadow-md shrink-0">
               {formatTime(duration)}
             </span>
           </div>
@@ -519,9 +519,9 @@ export function VideoEditor({
       </div>
 
       {/* Note Panel */}
-      <div className="w-[500px] flex flex-col bg-card border-l border-border/30 shrink-0 shadow-2xl relative z-10">
+      <div className="w-[380px] xl:w-[500px] flex flex-col bg-card border-l border-border/30 shrink-0 shadow-2xl relative z-10">
         {/* Panel Header/Controls */}
-        <div className="h-24 border-b border-border/30 flex items-center justify-between px-8 bg-card shrink-0 drag">
+        <div className="h-24 border-b border-border/30 flex items-center justify-between px-4 bg-card shrink-0 drag">
           <div className="flex flex-col gap-2 flex-1 min-w-0 no-drag">
             <div className="flex items-center gap-3">
               {onClose && (
