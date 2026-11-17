@@ -48,6 +48,12 @@ Results print to stdout and are written to `/tmp/omni-ui-audit*.json`.
 - **Floating popovers/dropdowns**: an open menu intentionally covers content
   beneath it; obstruction/overlap by a high-z floating panel is skipped.
 - **Ancestor clipping**: elements scrolled out of an `overflow` container are
-  not painted at their layout position and are skipped.
+  not painted at their layout position and are skipped. The guard applies only
+  to ancestors **smaller than the viewport** (real scroll panels): a
+  viewport-sized `overflow-hidden` wrapper clips at the window edge, so
+  controls beyond it are genuinely off-viewport and must be reported (#54).
+- **Full-screen scrims**: probe 3 skips only elements covering ≥95% of *both*
+  viewport dimensions. A wide-but-short toolbar overflowing the window is a
+  real defect, not a scrim (#54).
 
 A clean run reports `0` real findings (only `info` lines when modals are open).

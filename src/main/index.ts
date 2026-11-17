@@ -262,6 +262,9 @@ function createLensWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 600,
     height: 400,
+    // The compact toolbar needs ~420px; keep every control reachable (#54).
+    minWidth: 460,
+    minHeight: 280,
     show: false,
     frame: false,
     transparent: true,
