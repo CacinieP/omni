@@ -12,6 +12,10 @@ module.exports = {
     },
     extend: {
       colors: {
+        // Real token so opacity modifiers (bg-matte-black/60, /95) work;
+        // previously each component patched an inline <style> that ignored
+        // the modifiers and rendered fully opaque overlays.
+        'matte-black': '#121212',
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',

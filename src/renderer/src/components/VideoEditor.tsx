@@ -739,8 +739,6 @@ export function VideoEditor({
           </div>
         )}
       </div>
-
-      <style>{`.bg-matte-black { background-color: #121212; }`}</style>
     </div>
   )
 }
