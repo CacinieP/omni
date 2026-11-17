@@ -340,7 +340,11 @@ function Editor(): React.JSX.Element {
   const handleContextMenu = (e: React.MouseEvent, file: { name: string; path: string }) => {
     e.preventDefault()
     e.stopPropagation()
-    setContextMenu({ x: e.clientX, y: e.clientY, file })
+    // Clamp into the viewport so a right-click near an edge never spawns the
+    // menu off-screen (menu is w-48 = 192px, up to ~150px tall).
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 200))
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 158))
+    setContextMenu({ x, y, file })
   }
 
   const handleDelete = async (targetPath?: string) => {
@@ -530,36 +534,38 @@ function Editor(): React.JSX.Element {
           isSidebarCollapsed ? 'w-0 opacity-0 pointer-events-none overflow-hidden' : 'w-80'
         )}
       >
-        <div className="flex border-b border-border/30 px-6 py-8 items-center justify-between no-drag">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-primary/20 rounded-xl flex items-center justify-center text-primary shadow-lg shadow-primary/10">
-              <FileText className="w-6 h-6" />
+        <div className="flex border-b border-border/30 px-4 py-6 items-center justify-between gap-2 no-drag">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-9 h-9 shrink-0 bg-primary/20 rounded-xl flex items-center justify-center text-primary shadow-lg shadow-primary/10">
+              <FileText className="w-5 h-5" />
             </div>
-            <div>
-              <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80">
+            <div className="min-w-0">
+              <span className="text-sm font-black uppercase tracking-[0.2em] text-foreground/80 block truncate">
                 Navigator
               </span>
-              <div className="text-[10px] text-muted-foreground font-bold">Omni Assets</div>
+              <div className="text-[10px] text-muted-foreground font-bold truncate">
+                Omni Assets
+              </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 no-drag">
+          <div className="flex items-center gap-1.5 no-drag shrink-0">
             <button
               onClick={handleImport}
-              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
+              className="p-2 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
               title="Import File"
             >
               <Upload className="w-5 h-5" />
             </button>
             <button
               onClick={() => setClipModal({ ...clipModal, show: true })}
-              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
+              className="p-2 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
               title="New Asset"
             >
               <FilePlus className="w-5 h-5" />
             </button>
             <button
               onClick={() => setClipModal({ ...clipModal, show: true })}
-              className="p-2.5 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
+              className="p-2 bg-muted/50 hover:bg-muted text-muted-foreground hover:text-primary rounded-xl transition-all active:scale-95"
               title="Intelligence Capture"
             >
               <Globe className="w-5 h-5" />
@@ -700,7 +706,7 @@ function Editor(): React.JSX.Element {
             <>
               {/* Professional Toolbar */}
               <div className="min-h-[4rem] border-b border-border/20 flex flex-wrap items-center justify-between px-6 py-2 shrink-0 bg-background sticky top-0 z-20 drag gap-y-2">
-                <div className="no-drag">
+                <div className="no-drag min-w-0 max-w-full">
                   {renaming?.path === activeFile.path ? (
                     <input
                       autoFocus
@@ -733,7 +739,7 @@ function Editor(): React.JSX.Element {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-4 no-drag">
+                <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2 no-drag min-w-0">
                   <div className="flex bg-muted/50 rounded-2xl p-1.5 border border-border/30 shadow-inner">
                     <button
                       onClick={() => setViewMode('text')}
@@ -762,7 +768,7 @@ function Editor(): React.JSX.Element {
                   </div>
                   <button
                     onClick={saveNote}
-                    className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20 mr-2"
+                    className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20"
                     title={
                       saveState === 'error'
                         ? `Save failed: ${saveError} — click to retry`
@@ -786,7 +792,7 @@ function Editor(): React.JSX.Element {
                   </button>
 
                   {/* AI Assist */}
-                  <div className="relative inline-block text-left mr-4 no-drag">
+                  <div className="relative inline-block text-left no-drag">
                     <button
                       onClick={() => setAiOpen(!aiOpen)}
                       className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"
@@ -841,7 +847,7 @@ function Editor(): React.JSX.Element {
                   </div>
 
                   {/* Export Menu */}
-                  <div className="relative inline-block text-left mr-4 no-drag">
+                  <div className="relative inline-block text-left no-drag">
                     <button
                       onClick={() => setExportMenuOpen(!exportMenuOpen)}
                       className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"
@@ -868,9 +874,9 @@ function Editor(): React.JSX.Element {
                     )}
                   </div>
 
-                  <div className="w-px h-8 bg-border/20 mx-2" />
+                  <div className="w-px h-8 bg-border/20 mx-1" />
 
-                  <div className="flex items-center gap-1.5 ml-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => activeFile && window.api.showItemInFolder(activeFile.path)}
                       className="p-2 rounded-xl border border-border/30 text-muted-foreground hover:bg-muted/50 transition-all shadow-sm"
