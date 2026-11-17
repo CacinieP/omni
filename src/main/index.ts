@@ -288,6 +288,11 @@ function createLensWindow(): BrowserWindow {
     show: false,
     frame: false,
     transparent: true,
+    // The overlay body is fully transparent; only the toolbar should be seen.
+    // macOS otherwise draws a native drop-shadow around the whole window rect,
+    // which reads as a floating translucent "page" below the toolbar (#61).
+    // The toolbar carries its own CSS shadow, so the native one is pure noise.
+    hasShadow: false,
     alwaysOnTop: true,
     resizable: true,
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
