@@ -42,9 +42,9 @@ describe('resolveMarpEntry', () => {
   it('packaged: resolves from app.asar.unpacked (plain Node cannot read asar)', () => {
     const resourcesPath = join(tmp, 'Resources')
     const entry = plantMarp(join(resourcesPath, 'app.asar.unpacked'))
-    expect(
-      resolveMarpEntry({ isPackaged: true, resourcesPath, appPath: '/nonexistent' })
-    ).toBe(entry)
+    expect(resolveMarpEntry({ isPackaged: true, resourcesPath, appPath: '/nonexistent' })).toBe(
+      entry
+    )
   })
 
   it('throws an actionable error when marp is missing', () => {
@@ -67,9 +67,7 @@ describe('findChromeExecutable', () => {
 
   it('ignores a CHROME_PATH that does not exist', () => {
     // Linux candidate paths are absent on macOS dev machines and CI containers.
-    expect(
-      findChromeExecutable('linux', { CHROME_PATH: join(tmp, 'nope') }, tmp)
-    ).toBeNull()
+    expect(findChromeExecutable('linux', { CHROME_PATH: join(tmp, 'nope') }, tmp)).toBeNull()
   })
 
   it('returns null when nothing is installed (linux candidates)', () => {

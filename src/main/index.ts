@@ -29,8 +29,6 @@ import TurndownService from 'turndown'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 
-
-
 import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
 import { validatePath as validatePathOf } from './services/paths'
@@ -81,7 +79,6 @@ const loadTagsCache = async () => {
 }
 
 // Ensure resources are marked as assets
-
 
 const scheduleTagsSave = () => {
   if (tagsSaveTimeout) clearTimeout(tagsSaveTimeout)
@@ -718,7 +715,7 @@ app.whenReady().then(async () => {
       }
       const data: any = await response.json()
       const models: string[] = (data?.data ?? data?.models ?? [])
-        .map((m: any) => (typeof m === 'string' ? m : m?.id ?? m?.name))
+        .map((m: any) => (typeof m === 'string' ? m : (m?.id ?? m?.name)))
         .filter(Boolean)
       if (models.length === 0) {
         throw new Error('Endpoint returned no models (not OpenAI-compatible?)')
@@ -873,7 +870,7 @@ app.whenReady().then(async () => {
       console.error('ASR Transcription Failed:', e)
       throw new Error(`Transcription failed: ${e.message}`)
     } finally {
-      if (audioPath) await fs.unlink(audioPath).catch(() => { })
+      if (audioPath) await fs.unlink(audioPath).catch(() => {})
     }
   })
 
@@ -1212,48 +1209,51 @@ app.whenReady().then(async () => {
     }
   })
 
-  ipcMain.handle('export:pptx', async (event, params: { content: string; suggestedName: string }) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    try {
-      const options = {
-        title: 'Export to PowerPoint',
-        defaultPath: `${params.suggestedName || 'export'}.pptx`,
-        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
+  ipcMain.handle(
+    'export:pptx',
+    async (event, params: { content: string; suggestedName: string }) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      try {
+        const options = {
+          title: 'Export to PowerPoint',
+          defaultPath: `${params.suggestedName || 'export'}.pptx`,
+          filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
+        }
+        const { canceled, filePath } = win
+          ? await dialog.showSaveDialog(win, options)
+          : await dialog.showSaveDialog(options)
+        if (canceled || !filePath) return { success: false, canceled: true }
+        await ExportService.exportToPptx(params.content, filePath, OMNI_ROOT)
+        return { success: true, path: filePath }
+      } catch (e: any) {
+        console.error('PPTX Export Failed:', e)
+        return { success: false, error: e.message }
       }
-      const { canceled, filePath } = win
-        ? await dialog.showSaveDialog(win, options)
-        : await dialog.showSaveDialog(options)
-      if (canceled || !filePath) return { success: false, canceled: true }
-      await ExportService.exportToPptx(params.content, filePath, OMNI_ROOT)
-      return { success: true, path: filePath }
-    } catch (e: any) {
-      console.error('PPTX Export Failed:', e)
-      return { success: false, error: e.message }
     }
-  })
+  )
 
-  ipcMain.handle('export:docx', async (event, params: { content: string; suggestedName: string }) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    try {
-      const options = {
-        title: 'Export to Word',
-        defaultPath: `${params.suggestedName || 'export'}.docx`,
-        filters: [{ name: 'Word', extensions: ['docx'] }]
+  ipcMain.handle(
+    'export:docx',
+    async (event, params: { content: string; suggestedName: string }) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      try {
+        const options = {
+          title: 'Export to Word',
+          defaultPath: `${params.suggestedName || 'export'}.docx`,
+          filters: [{ name: 'Word', extensions: ['docx'] }]
+        }
+        const { canceled, filePath } = win
+          ? await dialog.showSaveDialog(win, options)
+          : await dialog.showSaveDialog(options)
+        if (canceled || !filePath) return { success: false, canceled: true }
+        await ExportService.exportToDocx(params.content, filePath, OMNI_ROOT)
+        return { success: true, path: filePath }
+      } catch (e: any) {
+        console.error('DOCX Export Failed:', e)
+        return { success: false, error: e.message }
       }
-      const { canceled, filePath } = win
-        ? await dialog.showSaveDialog(win, options)
-        : await dialog.showSaveDialog(options)
-      if (canceled || !filePath) return { success: false, canceled: true }
-      await ExportService.exportToDocx(params.content, filePath, OMNI_ROOT)
-      return { success: true, path: filePath }
-    } catch (e: any) {
-      console.error('DOCX Export Failed:', e)
-      return { success: false, error: e.message }
     }
-  })
-
-
-
+  )
 
   // --- Window Management ---
 

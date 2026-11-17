@@ -115,7 +115,10 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
       >
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
         <Controls className="bg-card border-border shadow-xl rounded-xl" />
-        <MiniMap className="border-border rounded-xl" style={{ backgroundColor: 'hsl(var(--card))' }} />
+        <MiniMap
+          className="border-border rounded-xl"
+          style={{ backgroundColor: 'hsl(var(--card))' }}
+        />
       </ReactFlow>
     </div>
   )

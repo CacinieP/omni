@@ -81,7 +81,8 @@ const api = {
     ipcRenderer.invoke('fs:import-file', targetDir) as Promise<
       { imported: number; names: string[] } | false
     >,
-  pomodoroGetSettings: () => ipcRenderer.invoke('pomodoro:get-settings') as Promise<PomodoroSettings>,
+  pomodoroGetSettings: () =>
+    ipcRenderer.invoke('pomodoro:get-settings') as Promise<PomodoroSettings>,
   pomodoroUpdateSettings: (settings: Partial<PomodoroSettings>) =>
     ipcRenderer.invoke('pomodoro:update-settings', settings) as Promise<boolean>,
   aiGetSettings: () => ipcRenderer.invoke('ai:get-settings') as Promise<AiSettingsView>,
@@ -110,7 +111,7 @@ const api = {
   exportDocx: (params: { content: string; suggestedName: string }) =>
     ipcRenderer.invoke('export:docx', params) as Promise<ExportResult>,
   exportFile: (path: string) => ipcRenderer.invoke('fs:export-file', path) as Promise<boolean>,
-  aiClearKey: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:clear-key', section),
+  aiClearKey: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:clear-key', section)
 }
 
 if (process.contextIsolated) {

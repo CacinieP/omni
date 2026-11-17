@@ -62,7 +62,11 @@ export function VideoEditor({
   const [aiNotice, setAiNotice] = useState<string | null>(null)
   const [duration, setDuration] = useState(0)
 
-  const videoName = videoPath.split('/').pop()?.replace(/\.[^/.]+$/, '') || 'Unknown'
+  const videoName =
+    videoPath
+      .split('/')
+      .pop()
+      ?.replace(/\.[^/.]+$/, '') || 'Unknown'
   const assetFolder = `Assets/${videoName}`
 
   const editor = useEditor({
@@ -197,6 +201,7 @@ export function VideoEditor({
       }
     })
     return found.sort((a, b) => a.time - b.time)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editor identity is stable; doc identity changes per transaction and is the actual recompute trigger
   }, [editor, editor?.state.doc])
 
   const formatTime = (seconds: number) => {
@@ -240,7 +245,10 @@ export function VideoEditor({
       const result = await window.api.aiVlmOCR(snapPath)
       if (result && editor) {
         const stamp = videoTime != null ? ` @ [${formatTime(videoTime)}]` : ''
-        const md = `> **OCR EXTRACTION${stamp}**\n>\n${result.split('\n').map((l) => '> ' + l).join('\n')}\n`
+        const md = `> **OCR EXTRACTION${stamp}**\n>\n${result
+          .split('\n')
+          .map((l) => '> ' + l)
+          .join('\n')}\n`
         editor.commands.insertContent(await markdownToHtml(md))
       }
     } catch (e: any) {
@@ -329,7 +337,9 @@ export function VideoEditor({
       await onSave(html)
       setAiNotice(null)
     } catch (e: any) {
-      setAiNotice(`Save failed: ${e?.message || 'unknown error'} — content kept in editor, retry with the save button.`)
+      setAiNotice(
+        `Save failed: ${e?.message || 'unknown error'} — content kept in editor, retry with the save button.`
+      )
     }
   }
 
@@ -359,7 +369,9 @@ export function VideoEditor({
       {historyOpen && (
         <div className="absolute top-[72px] left-6 w-96 max-h-80 overflow-y-auto custom-scrollbar bg-card border border-border/50 rounded-2xl shadow-2xl z-50 p-2 space-y-1">
           {historyEntries.length === 0 && (
-            <p className="text-[10px] text-muted-foreground px-2 py-1">No timestamped records in this note yet.</p>
+            <p className="text-[10px] text-muted-foreground px-2 py-1">
+              No timestamped records in this note yet.
+            </p>
           )}
           {historyEntries.map((e) => (
             <button
@@ -371,7 +383,9 @@ export function VideoEditor({
               className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-muted transition-colors"
               title={`Jump to ${formatTime(e.time)}`}
             >
-              <span className="font-mono text-[10px] font-black text-primary">[{formatTime(e.time)}]</span>
+              <span className="font-mono text-[10px] font-black text-primary">
+                [{formatTime(e.time)}]
+              </span>
               <span className="ml-2 text-[10px] text-muted-foreground">{e.label}</span>
             </button>
           ))}
@@ -459,7 +473,9 @@ export function VideoEditor({
           </button>
 
           <div className="flex-1 flex items-center gap-4 pb-2 pointer-events-auto">
-            <span className="text-xs font-mono font-medium text-white/90 w-12 text-right drop-shadow-md">{formatTime(currentTime)}</span>
+            <span className="text-xs font-mono font-medium text-white/90 w-12 text-right drop-shadow-md">
+              {formatTime(currentTime)}
+            </span>
             <div className="flex-1 h-1.5 relative flex items-center group/slider bg-white/20 rounded-full cursor-pointer hover:h-2.5 transition-all backdrop-blur-sm">
               {/* Track Background */}
               <div className="absolute inset-0 rounded-full overflow-hidden">
@@ -489,10 +505,15 @@ export function VideoEditor({
               {/* Scrubber Thumb */}
               <div
                 className="w-4 h-4 bg-white rounded-full shadow-lg absolute pointer-events-none opacity-0 group-hover/slider:opacity-100 transition-opacity scale-0 group-hover/slider:scale-100"
-                style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%`, transform: 'translateX(-50%)' }}
+                style={{
+                  left: `${duration ? (currentTime / duration) * 100 : 0}%`,
+                  transform: 'translateX(-50%)'
+                }}
               />
             </div>
-            <span className="text-xs font-mono font-medium text-white/90 w-12 drop-shadow-md">{formatTime(duration)}</span>
+            <span className="text-xs font-mono font-medium text-white/90 w-12 drop-shadow-md">
+              {formatTime(duration)}
+            </span>
           </div>
         </div>
       </div>
@@ -590,7 +611,9 @@ export function VideoEditor({
             onClick={() => setHistoryOpen((o) => !o)}
             className={cn(
               'flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm bg-card',
-              historyOpen ? 'border-primary/50 text-primary' : 'text-muted-foreground hover:border-primary/50'
+              historyOpen
+                ? 'border-primary/50 text-primary'
+                : 'text-muted-foreground hover:border-primary/50'
             )}
             title="Jump to transcript / OCR / snapshot entries"
           >
@@ -602,14 +625,18 @@ export function VideoEditor({
             onClick={handleTranscribe}
             disabled={asrLoading}
             className={cn(
-              "flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm",
+              'flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm',
               asrLoading
-                ? "bg-muted cursor-wait opacity-50"
-                : "bg-card hover:border-purple-500/50 text-purple-500 hover:bg-purple-500/10"
+                ? 'bg-muted cursor-wait opacity-50'
+                : 'bg-card hover:border-purple-500/50 text-purple-500 hover:bg-purple-500/10'
             )}
             title="Generate AI Captions"
           >
-            {asrLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            {asrLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
             <span>{asrLoading ? 'Processing...' : 'Transcribe'}</span>
           </button>
 
@@ -667,7 +694,9 @@ export function VideoEditor({
               <span className="text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground flex items-center gap-2">
                 <Sparkles className="w-3 h-3 text-primary" /> Visual Assets
               </span>
-              <span className="text-[10px] font-mono text-muted-foreground opacity-50">{snapshots.length} items</span>
+              <span className="text-[10px] font-mono text-muted-foreground opacity-50">
+                {snapshots.length} items
+              </span>
             </div>
             <div className="flex gap-3 overflow-x-auto h-full pb-4 no-scrollbar items-start">
               {snapshots.map((snap) => (
