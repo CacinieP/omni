@@ -49,9 +49,11 @@ export function resolveMarpEntry(opts: {
 export function findChromeExecutable(
   platform: string,
   env: Record<string, string | undefined>,
-  home: string
+  home: string,
+  // Injectable existence check so tests are hermetic (CI runners ship Chrome).
+  exists: (p: string) => boolean = existsSync
 ): string | null {
-  if (env.CHROME_PATH && existsSync(env.CHROME_PATH)) return env.CHROME_PATH
+  if (env.CHROME_PATH && exists(env.CHROME_PATH)) return env.CHROME_PATH
   const candidates: string[] =
     platform === 'darwin'
       ? [
@@ -78,7 +80,7 @@ export function findChromeExecutable(
             '/usr/bin/microsoft-edge'
           ]
   for (const c of candidates) {
-    if (c && existsSync(c)) return c
+    if (c && exists(c)) return c
   }
   return null
 }

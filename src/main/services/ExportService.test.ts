@@ -59,18 +59,28 @@ describe('resolveMarpEntry', () => {
 })
 
 describe('findChromeExecutable', () => {
+  // Hermetic: existence is injected, so results don't depend on what the
+  // machine/CI runner happens to have installed (GitHub runners ship Chrome).
+  const none = (): boolean => false
+
   it('honors an existing CHROME_PATH override', () => {
     const fake = join(tmp, 'my-chrome')
-    writeFileSync(fake, '#!/bin/sh\n')
-    expect(findChromeExecutable('darwin', { CHROME_PATH: fake }, tmp)).toBe(fake)
+    const onlyFake = (p: string): boolean => p === fake
+    expect(findChromeExecutable('darwin', { CHROME_PATH: fake }, tmp, onlyFake)).toBe(fake)
   })
 
   it('ignores a CHROME_PATH that does not exist', () => {
-    // Linux candidate paths are absent on macOS dev machines and CI containers.
-    expect(findChromeExecutable('linux', { CHROME_PATH: join(tmp, 'nope') }, tmp)).toBeNull()
+    expect(findChromeExecutable('linux', { CHROME_PATH: join(tmp, 'nope') }, tmp, none)).toBeNull()
   })
 
-  it('returns null when nothing is installed (linux candidates)', () => {
-    expect(findChromeExecutable('linux', {}, tmp)).toBeNull()
+  it('returns null when nothing is installed', () => {
+    expect(findChromeExecutable('linux', {}, tmp, none)).toBeNull()
+    expect(findChromeExecutable('darwin', {}, tmp, none)).toBeNull()
+    expect(findChromeExecutable('win32', {}, tmp, none)).toBeNull()
+  })
+
+  it('finds the first existing platform candidate', () => {
+    const edge = '/usr/bin/microsoft-edge'
+    expect(findChromeExecutable('linux', {}, tmp, (p) => p === edge)).toBe(edge)
   })
 })
