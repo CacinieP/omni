@@ -459,7 +459,7 @@ function Vault(): React.JSX.Element {
         </div>
 
         {/* Stage / Grid */}
-        <div className="flex-1 overflow-auto p-12 custom-scrollbar no-drag">
+        <div className="flex-1 min-h-0 overflow-auto p-12 custom-scrollbar no-drag">
           {filteredItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-muted-foreground animate-in fade-in duration-700">
               <div className="w-24 h-24 bg-muted/30 rounded-[2rem] border border-border/50 flex items-center justify-center mb-6">
