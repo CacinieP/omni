@@ -1301,7 +1301,7 @@ function Flow(): React.JSX.Element {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-lg sm:text-2xl font-black uppercase tracking-widest leading-none mb-2 truncate">
+                  <h3 className="text-lg sm:text-xl font-black uppercase tracking-wide leading-tight mb-2">
                     {isTimerRunning ? timerSetup.task : 'System Focus Hub'}
                   </h3>
                   <div className="flex items-center gap-2 sm:gap-4">
@@ -1309,7 +1309,7 @@ function Flow(): React.JSX.Element {
                       {formatTime(timer)}
                     </span>
                     <div className="h-4 w-px bg-current opacity-30 shrink-0" />
-                    <span className="text-[10px] font-black uppercase tracking-[0.3em] opacity-60 truncate">
+                    <span className="text-[10px] font-black uppercase tracking-[0.2em] opacity-60 truncate">
                       {isTimerRunning ? 'Session Engaged' : 'Operational Status: Ready'}
                     </span>
                   </div>
