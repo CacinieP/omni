@@ -33,6 +33,7 @@ import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
 import { validatePath as validatePathOf } from './services/paths'
 import { normalizeApiBase } from './services/apiBase'
+import { clampLensBounds, lensInitialBounds } from './services/lensBounds'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -40,6 +41,22 @@ let pendingEditorFile: { path: string; type: string } | null = null
 let vaultWindow: BrowserWindow | null = null
 let lensWindow: BrowserWindow | null = null
 let lensPrevBounds: Electron.Rectangle | null = null
+let lensConstraining = false
+let lensDisplayHooked = false
+
+// Keep the Lens overlay inside the matching display's work area (#60): an
+// always-on-top transparent window must never strand its toolbar off-screen
+// or cover the menu bar / Dock. Area selection (lensPrevBounds set) bypasses
+// the constraint deliberately.
+function constrainLensBounds(win: BrowserWindow): void {
+  if (lensConstraining || lensPrevBounds || win.isDestroyed()) return
+  const b = win.getBounds()
+  const next = clampLensBounds(b, screen.getDisplayMatching(b).workArea)
+  if (next.x === b.x && next.y === b.y && next.width === b.width && next.height === b.height) return
+  lensConstraining = true
+  win.setBounds(next)
+  lensConstraining = false
+}
 let tray: Tray | null = null
 
 const HOME_DIR = app.getPath('home')
@@ -259,15 +276,23 @@ function createLensWindow(): BrowserWindow {
     return lensWindow
   }
 
+  const initial = lensInitialBounds(screen.getPrimaryDisplay().workArea)
   const win = new BrowserWindow({
-    width: 600,
-    height: 400,
+    width: initial.width,
+    height: initial.height,
+    x: initial.x,
+    y: initial.y,
     // The compact toolbar needs ~420px; keep every control reachable (#54).
     minWidth: 460,
     minHeight: 280,
     show: false,
     frame: false,
     transparent: true,
+    // The overlay body is fully transparent; only the toolbar should be seen.
+    // macOS otherwise draws a native drop-shadow around the whole window rect,
+    // which reads as a floating translucent "page" below the toolbar (#61).
+    // The toolbar carries its own CSS shadow, so the native one is pure noise.
+    hasShadow: false,
     alwaysOnTop: true,
     resizable: true,
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
@@ -281,6 +306,17 @@ function createLensWindow(): BrowserWindow {
   // Keep the Lens toolbar/overlays out of its own recordings (macOS/Windows
   // exclude content-protected windows from screen capture).
   win.setContentProtection(true)
+
+  // Window constraints (#60): re-clamp on user resize/move and on display
+  // changes (resolution / Dock / menu bar).
+  win.on('resize', () => constrainLensBounds(win))
+  win.on('move', () => constrainLensBounds(win))
+  if (!lensDisplayHooked) {
+    lensDisplayHooked = true
+    screen.on('display-metrics-changed', () => {
+      if (lensWindow && !lensWindow.isDestroyed()) constrainLensBounds(lensWindow)
+    })
+  }
 
   win.on('ready-to-show', () => win.show())
 
@@ -462,6 +498,7 @@ app.whenReady().then(async () => {
     if (win && lensPrevBounds) {
       win.setBounds(lensPrevBounds)
       lensPrevBounds = null
+      constrainLensBounds(win)
     }
     return true
   })

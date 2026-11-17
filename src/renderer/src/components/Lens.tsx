@@ -34,6 +34,7 @@ function Lens(): React.JSX.Element {
   }))
   const [isDragging, setIsDragging] = useState(false)
   const dragOffset = useRef({ x: 0, y: 0 })
+  const hasDragged = useRef(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   // Narrow Lens windows get an icon-only toolbar so every control (including
   // Close) stays inside the viewport (#54).
@@ -44,30 +45,44 @@ function Lens(): React.JSX.Element {
     const w = el?.offsetWidth ?? 500
     const h = el?.offsetHeight ?? 60
     const maxX = Math.max(8, window.innerWidth - w - 8)
-    const maxY = Math.max(8, window.innerHeight - h - 8)
+    // Leave 16px below so shadow-2xl never clips into a hard edge (#60).
+    const maxY = Math.max(8, window.innerHeight - h - 16)
     return {
       x: Math.min(Math.max(pos.x, 8), maxX),
       y: Math.min(Math.max(pos.y, 8), maxY)
     }
   }, [])
 
+  // Until the user drags it, the toolbar stays bottom-centered with shadow
+  // clearance; afterwards its position is respected (still clamped) (#60).
+  const placeToolbar = useCallback(() => {
+    const el = toolbarRef.current
+    const w = el?.offsetWidth ?? 437
+    const h = el?.offsetHeight ?? 60
+    setPosition((p) =>
+      clampToViewport(
+        hasDragged.current ? p : { x: (window.innerWidth - w) / 2, y: window.innerHeight - h - 24 }
+      )
+    )
+  }, [clampToViewport])
+
   // Keep the toolbar reachable: the ResizeObserver fires on mount and whenever
-  // compact mode changes the toolbar width; window resize re-clamps too.
+  // compact mode changes the toolbar width; window resize re-places too.
   useEffect(() => {
     const el = toolbarRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setPosition((p) => clampToViewport(p)))
+    const ro = new ResizeObserver(placeToolbar)
     ro.observe(el)
     const onResize = (): void => {
       setCompact(window.innerWidth < 700)
-      setPosition((p) => clampToViewport(p))
+      placeToolbar()
     }
     window.addEventListener('resize', onResize)
     return () => {
       ro.disconnect()
       window.removeEventListener('resize', onResize)
     }
-  }, [clampToViewport])
+  }, [placeToolbar])
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -122,6 +137,7 @@ function Lens(): React.JSX.Element {
   const startDrag = (e: React.MouseEvent) => {
     // Only drag if clicking the container background, not buttons
     if ((e.target as HTMLElement).closest('button')) return
+    hasDragged.current = true
     setIsDragging(true)
     dragOffset.current = { x: e.clientX - position.x, y: e.clientY - position.y }
   }
@@ -359,7 +375,7 @@ function Lens(): React.JSX.Element {
   }
 
   return (
-    <div className="h-screen w-screen bg-transparent overflow-hidden relative font-sans">
+    <div className="h-screen w-screen bg-transparent overflow-hidden relative font-sans pointer-events-none">
       <style>{`
         @keyframes ping-once {
           0% { transform: scale(1); opacity: 1; }
@@ -372,7 +388,7 @@ function Lens(): React.JSX.Element {
 
       {/* Countdown Overlay */}
       {countdown !== null && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/20 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/20 backdrop-blur-sm pointer-events-auto">
           <div className="text-[12rem] font-black text-primary animate-ping-once drop-shadow-2xl">
             {countdown > 0 ? countdown : 'GO!'}
           </div>
@@ -381,7 +397,7 @@ function Lens(): React.JSX.Element {
 
       {/* Confirmation Overlay */}
       {showConfirm && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-md p-6">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-md p-6 pointer-events-auto">
           <div className="w-full max-w-sm bg-card border border-border/50 rounded-[2.5rem] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] p-8 animate-in zoom-in-95">
             <div className="flex flex-col items-center text-center space-y-6">
               <div className="w-16 h-16 rounded-3xl bg-primary/20 flex items-center justify-center text-primary shadow-lg shadow-primary/10">
@@ -422,7 +438,7 @@ function Lens(): React.JSX.Element {
 
       {/* App Source Selector (Centered) */}
       {captureMode === 'app' && !recording && !showConfirm && countdown === null && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background/90 backdrop-blur-xl border border-border rounded-xl p-4 shadow-2xl max-h-96 overflow-y-auto no-drag w-96 custom-scrollbar z-40 animate-in fade-in zoom-in-95">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background/90 backdrop-blur-xl border border-border rounded-xl p-4 shadow-2xl max-h-96 overflow-y-auto no-drag w-96 custom-scrollbar z-40 animate-in fade-in zoom-in-95 pointer-events-auto">
           <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-2 sticky top-0 bg-background/90 p-2 z-10 flex justify-between items-center">
             <span>Select Window</span>
             <button
@@ -464,7 +480,7 @@ function Lens(): React.JSX.Element {
         !showConfirm &&
         countdown === null && (
           <div
-            className="fixed inset-0 bg-black/40 cursor-crosshair z-[100] no-drag"
+            className="fixed inset-0 bg-black/40 cursor-crosshair z-[100] no-drag pointer-events-auto"
             onMouseDown={(e) => {
               selectionRef.current = { x: e.clientX, y: e.clientY, width: 0, height: 0 }
               setSelection(selectionRef.current)
@@ -513,7 +529,7 @@ function Lens(): React.JSX.Element {
 
       {/* Audio degradation notice */}
       {audioNotice && !isSelecting && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md bg-black/80 text-white text-[10px] px-4 py-2 rounded-xl border border-white/20 no-drag">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md bg-black/80 text-white text-[10px] px-4 py-2 rounded-xl border border-white/20 no-drag pointer-events-auto">
           {audioNotice}
           <button onClick={() => setAudioNotice(null)} className="ml-2 text-primary font-bold">
             ✕
@@ -525,7 +541,7 @@ function Lens(): React.JSX.Element {
       <div
         ref={toolbarRef}
         className={cn(
-          'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20',
+          'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20 pointer-events-auto',
           compact ? 'gap-2' : 'gap-4',
           isDragging
             ? 'shadow-none opacity-90 scale-[1.01]'
