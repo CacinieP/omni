@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useRef } from 'react'
 import {
   X,
   AlertCircle,
@@ -53,63 +53,89 @@ function Vault(): React.JSX.Element {
   const [showTagInput, setShowTagInput] = useState<string | null>(null)
   const [newTag, setNewTag] = useState('')
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  // The fullscreen player's own <video>; document.querySelector('video') used
+  // to hit the first grid thumbnail instead, so speed buttons did nothing.
+  const playerVideoRef = useRef<HTMLVideoElement>(null)
+
+  const openMedia = (path: string) => {
+    // A previous file's load error must not lock the player forever.
+    setError(null)
+    setPlayingFile(path)
+  }
+
+  const closeMedia = () => {
+    setError(null)
+    setPlayingFile(null)
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode)
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
 
-  const checkTopmost = async () => {
-    const top = await window.api.windowIsTopmost()
-    setIsTopmost(top)
-  }
-
   const toggleTopmost = () => {
     window.api.windowToggleTopmost()
     setIsTopmost(!isTopmost)
   }
 
-  const loadTags = async () => {
-    const tags = await window.api.tagsGet()
-    setTagsMap(tags)
-  }
-
   const loadLibrary = async () => {
     try {
-      const libraryFiles = await window.api.getFiles('Library')
-      const noteFiles = await window.api.getFiles('Notes')
-
-      // Helper to add 'date' if available, defaulting to now
-      const enhance = (f: any) => ({
-        ...f,
-        date: f.birthtimeMs || Date.now()
-      })
-
-      const mediaItems = libraryFiles
-        .filter(
-          (f) => !f.isDirectory && f.name.match(/\.(mp4|webm|mkv|mov|png|jpg|jpeg|gif|webp)$/i)
-        )
-        .map((f) => ({ ...enhance(f), type: 'media' as const }))
-
-      const bookItems = libraryFiles
-        .filter((f) => !f.isDirectory && f.name.match(/\.(pdf|epub)$/i))
-        .map((f) => ({ ...enhance(f), type: 'book' as const }))
-
-      const noteItems = noteFiles
-        .filter((f) => !f.isDirectory && f.name.endsWith('.md'))
-        .map((f) => ({ ...enhance(f), type: 'note' as const }))
-
-      // @ts-ignore - fixing type inference for merged array
-      setItems([...mediaItems, ...bookItems, ...noteItems])
+      setItems(await fetchLibraryItems())
     } catch (e) {
       console.error(e)
     }
   }
 
+  // Pure fetch + mapping (no setState) so the mount effect can subscribe via
+  // .then callbacks — keeps react-hooks/set-state-in-effect happy and avoids
+  // setting state after unmount.
+  const fetchLibraryItems = async () => {
+    const [libraryFiles, noteFiles] = await Promise.all([
+      window.api.getFiles('Library'),
+      window.api.getFiles('Notes')
+    ])
+
+    // Real filesystem birthtime from fs:read-dir; 0 = unknown (sorts oldest,
+    // rendered as —) instead of faking "now" for every file.
+    const enhance = (f: { name: string; path: string; birthtimeMs?: number }) => ({
+      name: f.name,
+      path: f.path,
+      date: f.birthtimeMs || 0
+    })
+
+    const mediaItems = libraryFiles
+      .filter(
+        (f) => !f.isDirectory && f.name.match(/\.(mp4|webm|mkv|mov|png|jpg|jpeg|gif|webp)$/i)
+      )
+      .map((f) => ({ ...enhance(f), type: 'media' as const }))
+
+    const bookItems = libraryFiles
+      .filter((f) => !f.isDirectory && f.name.match(/\.(pdf|epub)$/i))
+      .map((f) => ({ ...enhance(f), type: 'book' as const }))
+
+    const noteItems = noteFiles
+      .filter((f) => !f.isDirectory && f.name.endsWith('.md'))
+      .map((f) => ({ ...enhance(f), type: 'note' as const }))
+
+    return [...mediaItems, ...bookItems, ...noteItems]
+  }
+
   useEffect(() => {
-    loadLibrary()
-    checkTopmost()
-    loadTags()
+    let cancelled = false
+    fetchLibraryItems()
+      .then((items) => {
+        if (!cancelled) setItems(items)
+      })
+      .catch(console.error)
+    window.api.tagsGet().then((tags) => {
+      if (!cancelled) setTagsMap(tags)
+    })
+    window.api.windowIsTopmost().then((top) => {
+      if (!cancelled) setIsTopmost(top)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const handleImport = async () => {
@@ -144,17 +170,21 @@ function Vault(): React.JSX.Element {
     const lastSlash = Math.max(oldPath.lastIndexOf('/'), oldPath.lastIndexOf('\\'))
     const dir = oldPath.substring(0, lastSlash)
     const ext = oldPath.substring(oldPath.lastIndexOf('.'))
-    const newPath = `${dir}/${renameValue}${ext}`
+    const newPath = `${dir}/${renameValue.trim()}${ext}`
 
-    await window.api.renameFile(oldPath, newPath)
+    try {
+      await window.api.renameFile(oldPath, newPath)
 
-    // Migrate tags
-    if (tagsMap[oldPath]) {
-      const newMap = { ...tagsMap }
-      newMap[newPath] = tagsMap[oldPath]
-      delete newMap[oldPath]
-      setTagsMap(newMap)
-      await window.api.tagsUpdate(newMap)
+      // Migrate tags
+      if (tagsMap[oldPath]) {
+        const newMap = { ...tagsMap }
+        newMap[newPath] = tagsMap[oldPath]
+        delete newMap[oldPath]
+        setTagsMap(newMap)
+        await window.api.tagsUpdate(newMap)
+      }
+    } catch (e: any) {
+      alert(`Rename failed: ${e?.message || e}`)
     }
 
     setEditingItem(null)
@@ -343,12 +373,12 @@ function Vault(): React.JSX.Element {
 
           <div className="flex bg-muted/30 rounded-xl p-1 border border-border/30">
             <button
-              onClick={() => setSortMode('date-desc')}
+              onClick={() => setSortMode(sortMode === 'date-desc' ? 'date-asc' : 'date-desc')}
               className={cn(
                 'flex-1 flex justify-center py-2 rounded-lg transition-all',
-                sortMode === 'date-desc' ? 'bg-card shadow text-primary' : 'text-muted-foreground'
+                sortMode !== 'name' ? 'bg-card shadow text-primary' : 'text-muted-foreground'
               )}
-              title="Newest"
+              title={sortMode === 'date-desc' ? 'Newest first (click for oldest)' : 'Oldest first (click for newest)'}
             >
               <Calendar className="w-4 h-4" />
             </button>
@@ -472,7 +502,7 @@ function Vault(): React.JSX.Element {
                           <div className="flex-1 min-w-0">
                             <h3 className="font-bold text-base truncate">{book.name}</h3>
                             <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
-                              {new Date(book.date).toLocaleDateString()}
+                              {book.date ? new Date(book.date).toLocaleDateString() : '—'}
                             </p>
                           </div>
                         )}
@@ -587,7 +617,10 @@ function Vault(): React.JSX.Element {
                   <div key={note.path} className="group relative">
                     <div
                       onClick={() => {
-                        if (editingItem !== note.path) window.api.openEditor()
+                        if (editingItem !== note.path) {
+                          // Open THIS note in the Editor, not just the window.
+                          window.api.editorOpenFile({ path: note.path, type: 'note' })
+                        }
                       }}
                       className="h-full aspect-[3/4] bg-card hover:bg-card/80 border border-border/50 hover:border-primary/50 rounded-2xl p-6 cursor-pointer transition-all hover:-translate-y-1 shadow-sm hover:shadow-xl flex flex-col justify-between"
                     >
@@ -637,7 +670,7 @@ function Vault(): React.JSX.Element {
                         </div>
                       </div>
                       <div className="text-[10px] uppercase tracking-widest text-muted-foreground opacity-50">
-                        {new Date(note.date).toLocaleDateString()}
+                        {note.date ? new Date(note.date).toLocaleDateString() : '—'}
                       </div>
                     </div>
 
@@ -715,7 +748,7 @@ function Vault(): React.JSX.Element {
                     key={media.path}
                     className="group relative aspect-square bg-black rounded-xl overflow-hidden cursor-pointer border border-border/20 hover:border-primary/50 transition-all"
                     onClick={() => {
-                      if (editingItem !== media.path) setPlayingFile(media.path)
+                      if (editingItem !== media.path) openMedia(media.path)
                     }}
                   >
                     {media.name.match(/\.(mp4|webm|mkv|mov)$/i) ? (
@@ -847,7 +880,7 @@ function Vault(): React.JSX.Element {
         {playingFile && (
           <div className="fixed inset-0 z-50 bg-matte-black/95 backdrop-blur-2xl flex items-center justify-center p-12 animate-in fade-in duration-500 no-drag">
             <button
-              onClick={() => setPlayingFile(null)}
+              onClick={closeMedia}
               className="absolute top-10 right-10 z-20 w-14 h-14 bg-card/50 backdrop-blur-md border border-border/50 hover:bg-primary hover:text-primary-foreground rounded-full flex items-center justify-center transition-all hover:scale-110 active:scale-90"
               title="Close Player"
             >
@@ -862,8 +895,7 @@ function Vault(): React.JSX.Element {
                     onClick={(e) => {
                       e.stopPropagation()
                       setPlaybackRate(rate)
-                      const video = document.querySelector('video')
-                      if (video) video.playbackRate = rate
+                      if (playerVideoRef.current) playerVideoRef.current.playbackRate = rate
                     }}
                     className={cn(
                       'px-4 py-2 rounded-xl text-xs font-black transition-all',
@@ -890,7 +922,7 @@ function Vault(): React.JSX.Element {
                     </p>
                   </div>
                   <button
-                    onClick={() => setPlayingFile(null)}
+                    onClick={closeMedia}
                     className="px-10 py-4 bg-primary text-primary-foreground font-black uppercase tracking-widest rounded-2xl transition-all hover:scale-105 active:scale-95 shadow-xl shadow-primary/20"
                     title="Return to Core Vault"
                   >
@@ -900,10 +932,15 @@ function Vault(): React.JSX.Element {
               ) : (
                 playingFile.match(/\.(mp4|webm|mkv|mov)$/i) ? (
                   <video
+                    ref={playerVideoRef}
                     src={`atom://${playingFile}`}
                     className="w-full h-full object-contain"
                     controls
                     autoPlay
+                    onLoadedMetadata={(e) => {
+                      // Re-apply the chosen speed when a new file loads.
+                      e.currentTarget.playbackRate = playbackRate
+                    }}
                     onError={() => setError('Failed to load media component. File may be corrupted or format unsupported.')}
                   />
                 ) : (
