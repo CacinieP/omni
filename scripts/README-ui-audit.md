@@ -55,5 +55,15 @@ Results print to stdout and are written to `/tmp/omni-ui-audit*.json`.
 - **Full-screen scrims**: probe 3 skips only elements covering ≥95% of *both*
   viewport dimensions. A wide-but-short toolbar overflowing the window is a
   real defect, not a scrim (#54).
+- **Native input scrolling**: probe 4 excludes `INPUT`/`TEXTAREA` — a long
+  value scrolling inside a text field is managed native behavior (#58).
 
 A clean run reports `0` real findings (only `info` lines when modals are open).
+
+## Functional smoke (`npm run smoke`)
+
+`scripts/smoke.cjs` drives the packaged app through 9 assertions (real disk +
+DOM): Flow load, storage root, note create/autosave, Saved state, search,
+inline rename, on-disk rename, Vault listing, Lens toolbar. The Lens check
+asserts button **titles** (not visible labels) so it survives the compact
+toolbar below 700px (#54, #58). Results: `/tmp/omni-smoke-results.json`.

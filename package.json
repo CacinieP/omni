@@ -21,6 +21,7 @@
     "build:mac": "npm run build && electron-builder --mac --publish never",
     "build:linux": "npm run build && electron-builder --linux --publish never",
     "audit:ui": "node scripts/ui-audit.cjs",
+    "smoke": "node scripts/smoke.cjs",
     "audit:ui-states": "node scripts/ui-audit-states.cjs"
   },
   "dependencies": {
