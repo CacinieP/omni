@@ -1023,8 +1023,6 @@ function Vault(): React.JSX.Element {
           </div>
         </div>
       )}
-
-      <style>{`.bg-matte-black { background-color: #121212; } .animate-bounce-slow { animation: bounce 3s infinite; } .drag { -webkit-app-region: drag; } .no-drag { -webkit-app-region: no-drag; }`}</style>
     </div>
   )
 }

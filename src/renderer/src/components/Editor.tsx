@@ -1029,8 +1029,6 @@ function Editor(): React.JSX.Element {
           </div>
         </div>
       )}
-
-      <style>{`.drag { -webkit-app-region: drag; } .no-drag { -webkit-app-region: no-drag; }`}</style>
     </div>
   )
 }
