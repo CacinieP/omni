@@ -155,6 +155,9 @@ const AUDIT_FN = () => {
   // 4. unintended horizontal scroll containers (no overflow-x auto/scroll/hidden)
   for (const el of all) {
     if (!visible(el)) continue
+    // Text inputs/textareas natively scroll their value horizontally — that
+    // is managed behavior, not a layout defect (#58).
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') continue
     const s = style(el)
     if (el.scrollWidth > el.clientWidth + 2 && ['visible', 'clip'].includes(s.overflowX)) {
       if (el.clientWidth < 40) continue
