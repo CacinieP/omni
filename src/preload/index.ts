@@ -14,6 +14,13 @@ const api = {
     return () => ipcRenderer.removeListener('editor:open-file', listener)
   },
   getScreenSources: () => ipcRenderer.invoke('media:get-sources'),
+  lensBeginAreaSelect: () =>
+    ipcRenderer.invoke('lens:begin-area-select') as Promise<{
+      width: number
+      height: number
+      displayId: string
+    } | null>,
+  lensEndAreaSelect: () => ipcRenderer.invoke('lens:end-area-select'),
   getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir),
   readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),
   writeFile: (path: string, content: string) => ipcRenderer.invoke('fs:write-file', path, content),

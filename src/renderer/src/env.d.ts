@@ -5,7 +5,9 @@ declare global {
     api: {
       openVault: () => void
       openLens: () => void
-      getScreenSources: () => Promise<{ id: string; name: string; thumbnail: string }[]>
+      getScreenSources: () => Promise<{ id: string; name: string; display_id: string; thumbnail: string }[]>
+      lensBeginAreaSelect: () => Promise<{ width: number; height: number; displayId: string } | null>
+      lensEndAreaSelect: () => Promise<boolean>
       getFiles: (dir: string) => Promise<{ name: string; isDirectory: boolean; path: string; birthtimeMs: number }[]>
       editorOpenFile: (payload: { path: string; type: string }) => void
       takePendingEditorFile: () => Promise<{ path: string; type: string } | null>
@@ -46,6 +48,7 @@ declare global {
     }
     electron: {
       process: {
+        platform: string
         versions: {
           electron: string
           chrome: string

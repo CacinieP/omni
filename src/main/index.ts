@@ -39,6 +39,7 @@ let editorWindow: BrowserWindow | null = null
 let pendingEditorFile: { path: string; type: string } | null = null
 let vaultWindow: BrowserWindow | null = null
 let lensWindow: BrowserWindow | null = null
+let lensPrevBounds: Electron.Rectangle | null = null
 let tray: Tray | null = null
 
 const HOME_DIR = app.getPath('home')
@@ -310,6 +311,10 @@ function createLensWindow(): BrowserWindow {
     }
   })
 
+  // Keep the Lens toolbar/overlays out of its own recordings (macOS/Windows
+  // exclude content-protected windows from screen capture).
+  win.setContentProtection(true)
+
   win.on('ready-to-show', () => win.show())
 
   const url =
@@ -463,8 +468,34 @@ app.whenReady().then(async () => {
     return sources.map((source) => ({
       id: source.id,
       name: source.name,
+      display_id: source.display_id,
       thumbnail: source.thumbnail.toDataURL()
     }))
+  })
+
+  // Area selection: temporarily blow the Lens window up to the primary display
+  // so the drag rectangle is in real screen coordinates, then restore it. The
+  // renderer crops the captured stream to that rectangle.
+  ipcMain.handle('lens:begin-area-select', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return null
+    const display = screen.getPrimaryDisplay()
+    lensPrevBounds = win.getBounds()
+    win.setBounds(display.bounds)
+    return {
+      width: display.size.width,
+      height: display.size.height,
+      displayId: String(display.id)
+    }
+  })
+
+  ipcMain.handle('lens:end-area-select', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win && lensPrevBounds) {
+      win.setBounds(lensPrevBounds)
+      lensPrevBounds = null
+    }
+    return true
   })
 
   ipcMain.handle('fs:read-dir', async (_, subDir: string) => {

@@ -983,26 +983,44 @@ function Flow(): React.JSX.Element {
                         Screen Recording Audio Source
                       </label>
                       <div className="grid grid-cols-4 gap-2">
-                        {['mic', 'system', 'mixed', 'none'].map((mode) => (
-                          <button
-                            key={mode}
-                            onClick={() => {
-                              setLensAudioSource(mode as any)
-                              localStorage.setItem('omni-lens-audio', mode)
-                            }}
-                            className={cn(
-                              'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all',
-                              lensAudioSource === mode
-                                ? 'bg-primary text-primary-foreground border-primary'
-                                : 'bg-muted/30 border-border/50 hover:border-primary/50 text-muted-foreground'
-                            )}
-                          >
-                            {mode}
-                          </button>
-                        ))}
+                        {(['mic', 'system', 'mixed', 'none'] as const).map((mode) => {
+                          // System-audio loopback only exists on Windows out of
+                          // the box; macOS/Linux need a virtual device. Don't
+                          // offer options that silently record the mic instead.
+                          const systemUnsupported =
+                            (mode === 'system' || mode === 'mixed') &&
+                            window.electron?.process?.platform !== 'win32'
+                          return (
+                            <button
+                              key={mode}
+                              disabled={systemUnsupported}
+                              onClick={() => {
+                                setLensAudioSource(mode)
+                                localStorage.setItem('omni-lens-audio', mode)
+                              }}
+                              title={
+                                systemUnsupported
+                                  ? 'Not supported on this platform without a loopback device (e.g. BlackHole on macOS)'
+                                  : `Record ${mode} audio`
+                              }
+                              className={cn(
+                                'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all',
+                                systemUnsupported && 'opacity-30 cursor-not-allowed',
+                                lensAudioSource === mode
+                                  ? 'bg-primary text-primary-foreground border-primary'
+                                  : 'bg-muted/30 border-border/50 hover:border-primary/50 text-muted-foreground'
+                              )}
+                            >
+                              {mode}
+                            </button>
+                          )
+                        })}
                       </div>
                       <p className="text-[10px] text-muted-foreground">
                         Select which audio source should be captured during Lens screen recordings.
+                        {window.electron?.process?.platform !== 'win32' && (
+                          <> System/mixed are disabled here: macOS/Linux cannot capture system audio without a loopback device (e.g. BlackHole) — install one and pick it as the microphone input.</>
+                        )}
                       </p>
                     </div>
                   </div>
