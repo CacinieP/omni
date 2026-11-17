@@ -206,7 +206,9 @@ export class ExportService {
       child.on('error', async (err) => {
         await cleanup()
         reject(
-          new Error(`Pandoc failed to start (${(err as Error).message}). Ensure pandoc is installed.`)
+          new Error(
+            `Pandoc failed to start (${(err as Error).message}). Ensure pandoc is installed.`
+          )
         )
       })
     })

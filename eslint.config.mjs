@@ -34,7 +34,9 @@ export default defineConfig(
       ...eslintPluginReactRefresh.configs.vite.rules,
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
-      'react-hooks/exhaustive-deps': 'off'
+      // Was 'off', which hid real dependency bugs; warn so they surface in
+      // review without blocking the build on legacy patterns.
+      'react-hooks/exhaustive-deps': 'warn'
     }
   },
   eslintConfigPrettier

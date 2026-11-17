@@ -104,9 +104,7 @@ function Vault(): React.JSX.Element {
     })
 
     const mediaItems = libraryFiles
-      .filter(
-        (f) => !f.isDirectory && f.name.match(/\.(mp4|webm|mkv|mov|png|jpg|jpeg|gif|webp)$/i)
-      )
+      .filter((f) => !f.isDirectory && f.name.match(/\.(mp4|webm|mkv|mov|png|jpg|jpeg|gif|webp)$/i))
       .map((f) => ({ ...enhance(f), type: 'media' as const }))
 
     const bookItems = libraryFiles
@@ -240,7 +238,7 @@ function Vault(): React.JSX.Element {
       }
     } catch (e: any) {
       console.error(e)
-      alert("Failed to save highlight")
+      alert('Failed to save highlight')
     }
   }
 
@@ -271,18 +269,22 @@ function Vault(): React.JSX.Element {
       <button
         onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         className={cn(
-          "absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform",
-          isSidebarCollapsed ? "left-4 translate-x-0" : "left-[320px] -translate-x-1/2"
+          'absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform',
+          isSidebarCollapsed ? 'left-4 translate-x-0' : 'left-[320px] -translate-x-1/2'
         )}
       >
-        {isSidebarCollapsed ? <PanelRight className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+        {isSidebarCollapsed ? (
+          <PanelRight className="w-4 h-4" />
+        ) : (
+          <PanelLeft className="w-4 h-4" />
+        )}
       </button>
 
       {/* Sidebar Explorer */}
       <div
         className={cn(
-            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
-          isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
+          'border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out',
+          isSidebarCollapsed ? 'w-0 opacity-0 pointer-events-none overflow-hidden' : 'w-80'
         )}
       >
         {/* Sidebar Header */}
@@ -378,7 +380,11 @@ function Vault(): React.JSX.Element {
                 'flex-1 flex justify-center py-2 rounded-lg transition-all',
                 sortMode !== 'name' ? 'bg-card shadow text-primary' : 'text-muted-foreground'
               )}
-              title={sortMode === 'date-desc' ? 'Newest first (click for oldest)' : 'Oldest first (click for newest)'}
+              title={
+                sortMode === 'date-desc'
+                  ? 'Newest first (click for oldest)'
+                  : 'Oldest first (click for newest)'
+              }
             >
               <Calendar className="w-4 h-4" />
             </button>
@@ -474,87 +480,20 @@ function Vault(): React.JSX.Element {
                 <div className="contents">
                   {viewMode === 'list'
                     ? filteredItems.map((book) => (
-                      <div
-                        key={book.path}
-                        onClick={() => {
-                          if (editingItem !== book.path) setReadingBook(book.path)
-                        }}
-                        className="group flex items-center gap-6 p-4 bg-card border border-border/50 rounded-2xl hover:bg-muted/30 cursor-pointer transition-all hover:scale-[1.01] shadow-sm hover:shadow-md"
-                      >
-                        <div className="w-12 h-16 bg-primary/10 rounded-lg flex items-center justify-center text-primary shrink-0 shadow-inner">
-                          <Book className="w-6 h-6" />
-                        </div>
-
-                        {editingItem === book.path ? (
-                          <input
-                            className="flex-1 bg-input border border-primary rounded px-2 py-1 text-sm font-bold"
-                            value={renameValue}
-                            onChange={(e) => setRenameValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleRename(book.path)
-                              if (e.key === 'Escape') setEditingItem(null)
-                            }}
-                            onBlur={() => setEditingItem(null)}
-                            autoFocus
-                            onClick={(e) => e.stopPropagation()}
-                          />
-                        ) : (
-                          <div className="flex-1 min-w-0">
-                            <h3 className="font-bold text-base truncate">{book.name}</h3>
-                            <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
-                              {book.date ? new Date(book.date).toLocaleDateString() : '—'}
-                            </p>
+                        <div
+                          key={book.path}
+                          onClick={() => {
+                            if (editingItem !== book.path) setReadingBook(book.path)
+                          }}
+                          className="group flex items-center gap-6 p-4 bg-card border border-border/50 rounded-2xl hover:bg-muted/30 cursor-pointer transition-all hover:scale-[1.01] shadow-sm hover:shadow-md"
+                        >
+                          <div className="w-12 h-16 bg-primary/10 rounded-lg flex items-center justify-center text-primary shrink-0 shadow-inner">
+                            <Book className="w-6 h-6" />
                           </div>
-                        )}
 
-                        <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          {/* Actions */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              window.api.exportFile(book.path)
-                            }}
-                            className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
-                            title="Export"
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setEditingItem(book.path)
-                              setRenameValue(book.name.replace(/\.[^/.]+$/, ""))
-                            }}
-                            className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
-                            title="Rename"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleDelete(book.path)
-                            }}
-                            className="p-2 bg-card/80 hover:bg-red-500 hover:text-white rounded-lg border border-border/20 shadow-sm"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                    : filteredItems.map((book) => (
-                      <div
-                        key={book.path}
-                        onClick={() => {
-                          if (editingItem !== book.path) setReadingBook(book.path)
-                        }}
-                        className="aspect-[2/3] bg-card rounded-xl border border-border/50 flex items-center justify-center shadow-sm hover:shadow-md transition-all cursor-pointer group relative hover:-translate-y-1"
-                      >
-                        {editingItem === book.path ? (
-                          <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex items-center justify-center p-4 rounded-xl">
+                          {editingItem === book.path ? (
                             <input
-                              className="w-full bg-input border border-primary rounded px-2 py-1 text-xs text-center font-bold"
+                              className="flex-1 bg-input border border-primary rounded px-2 py-1 text-sm font-bold"
                               value={renameValue}
                               onChange={(e) => setRenameValue(e.target.value)}
                               onKeyDown={(e) => {
@@ -565,50 +504,119 @@ function Vault(): React.JSX.Element {
                               autoFocus
                               onClick={(e) => e.stopPropagation()}
                             />
+                          ) : (
+                            <div className="flex-1 min-w-0">
+                              <h3 className="font-bold text-base truncate">{book.name}</h3>
+                              <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
+                                {book.date ? new Date(book.date).toLocaleDateString() : '—'}
+                              </p>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            {/* Actions */}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                window.api.exportFile(book.path)
+                              }}
+                              className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
+                              title="Export"
+                            >
+                              <Download className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setEditingItem(book.path)
+                                setRenameValue(book.name.replace(/\.[^/.]+$/, ''))
+                              }}
+                              className="p-2 bg-card/80 hover:bg-primary hover:text-white rounded-lg border border-border/20 shadow-sm"
+                              title="Rename"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleDelete(book.path)
+                              }}
+                              className="p-2 bg-card/80 hover:bg-red-500 hover:text-white rounded-lg border border-border/20 shadow-sm"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
-                        ) : (
-                          <>
-                            <Book className="w-12 h-12 text-muted-foreground/30 group-hover:text-primary transition-colors" />
-                            <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  window.api.exportFile(book.path)
+                        </div>
+                      ))
+                    : filteredItems.map((book) => (
+                        <div
+                          key={book.path}
+                          onClick={() => {
+                            if (editingItem !== book.path) setReadingBook(book.path)
+                          }}
+                          className="aspect-[2/3] bg-card rounded-xl border border-border/50 flex items-center justify-center shadow-sm hover:shadow-md transition-all cursor-pointer group relative hover:-translate-y-1"
+                        >
+                          {editingItem === book.path ? (
+                            <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-20 flex items-center justify-center p-4 rounded-xl">
+                              <input
+                                className="w-full bg-input border border-primary rounded px-2 py-1 text-xs text-center font-bold"
+                                value={renameValue}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleRename(book.path)
+                                  if (e.key === 'Escape') setEditingItem(null)
                                 }}
-                                className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
-                                title="Export"
-                              >
-                                <Download className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setEditingItem(book.path)
-                                  setRenameValue(book.name.replace(/\.[^/.]+$/, ""))
-                                }}
-                                className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
-                                title="Rename"
-                              >
-                                <Edit className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleDelete(book.path)
-                                }}
-                                className="p-1.5 bg-card/80 hover:bg-red-500 hover:text-white rounded-lg shadow-sm border border-border/20"
-                                title="Delete"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
+                                onBlur={() => setEditingItem(null)}
+                                autoFocus
+                                onClick={(e) => e.stopPropagation()}
+                              />
                             </div>
-                            <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/40 to-transparent rounded-b-xl">
-                              <div className="text-xs text-center font-bold truncate px-2 text-foreground/90">{book.name}</div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ))}
+                          ) : (
+                            <>
+                              <Book className="w-12 h-12 text-muted-foreground/30 group-hover:text-primary transition-colors" />
+                              <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    window.api.exportFile(book.path)
+                                  }}
+                                  className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
+                                  title="Export"
+                                >
+                                  <Download className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setEditingItem(book.path)
+                                    setRenameValue(book.name.replace(/\.[^/.]+$/, ''))
+                                  }}
+                                  className="p-1.5 bg-card/80 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
+                                  title="Rename"
+                                >
+                                  <Edit className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleDelete(book.path)
+                                  }}
+                                  className="p-1.5 bg-card/80 hover:bg-red-500 hover:text-white rounded-lg shadow-sm border border-border/20"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/40 to-transparent rounded-b-xl">
+                                <div className="text-xs text-center font-bold truncate px-2 text-foreground/90">
+                                  {book.name}
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      ))}
                 </div>
               )}
 
@@ -778,7 +786,9 @@ function Vault(): React.JSX.Element {
                         />
                       ) : (
                         <>
-                          <div className="text-xs font-medium text-white truncate">{media.name}</div>
+                          <div className="text-xs font-medium text-white truncate">
+                            {media.name}
+                          </div>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {(tagsMap[media.path] || []).map((t) => (
                               <span
@@ -816,7 +826,7 @@ function Vault(): React.JSX.Element {
                         onClick={(e) => {
                           e.stopPropagation()
                           setEditingItem(media.path)
-                          setRenameValue(media.name.replace(/\.[^/.]+$/, ""))
+                          setRenameValue(media.name.replace(/\.[^/.]+$/, ''))
                         }}
                         className="p-1.5 bg-black/50 hover:bg-primary text-white rounded-lg backdrop-blur"
                       >
@@ -929,26 +939,25 @@ function Vault(): React.JSX.Element {
                     Return to Vault
                   </button>
                 </div>
+              ) : playingFile.match(/\.(mp4|webm|mkv|mov)$/i) ? (
+                <video
+                  ref={playerVideoRef}
+                  src={`atom://${playingFile}`}
+                  className="w-full h-full object-contain"
+                  controls
+                  autoPlay
+                  onLoadedMetadata={(e) => {
+                    // Re-apply the chosen speed when a new file loads.
+                    e.currentTarget.playbackRate = playbackRate
+                  }}
+                  onError={() =>
+                    setError(
+                      'Failed to load media component. File may be corrupted or format unsupported.'
+                    )
+                  }
+                />
               ) : (
-                playingFile.match(/\.(mp4|webm|mkv|mov)$/i) ? (
-                  <video
-                    ref={playerVideoRef}
-                    src={`atom://${playingFile}`}
-                    className="w-full h-full object-contain"
-                    controls
-                    autoPlay
-                    onLoadedMetadata={(e) => {
-                      // Re-apply the chosen speed when a new file loads.
-                      e.currentTarget.playbackRate = playbackRate
-                    }}
-                    onError={() => setError('Failed to load media component. File may be corrupted or format unsupported.')}
-                  />
-                ) : (
-                  <img
-                    src={`atom://${playingFile}`}
-                    className="w-full h-full object-contain"
-                  />
-                )
+                <img src={`atom://${playingFile}`} className="w-full h-full object-contain" />
               )}
             </div>
           </div>
@@ -961,7 +970,9 @@ function Vault(): React.JSX.Element {
           <div className="h-14 border-b border-border/50 flex items-center justify-between px-6 bg-background/50 backdrop-blur-md z-10">
             <div className="flex items-center gap-3">
               <Book className="w-5 h-5 text-primary" />
-              <span className="font-bold text-sm truncate max-w-lg">{readingBook.split(/[/\\]/).pop()}</span>
+              <span className="font-bold text-sm truncate max-w-lg">
+                {readingBook.split(/[/\\]/).pop()}
+              </span>
               {selectedText && (
                 <button
                   onClick={saveHighlight}
@@ -993,7 +1004,7 @@ function Vault(): React.JSX.Element {
                       setSelectedText(range.toString())
                     }
                   } catch (e) {
-                    console.error("Selection error", e)
+                    console.error('Selection error', e)
                   }
                 })
                 // Clear selection on tap outside?

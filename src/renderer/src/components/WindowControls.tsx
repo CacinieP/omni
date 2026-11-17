@@ -21,9 +21,7 @@ function WindowControls({
   const size = compact
     ? 'p-1.5 rounded-lg border border-border/20 shadow-sm [&_svg]:w-3.5 [&_svg]:h-3.5'
     : 'p-2 rounded-xl border border-border/30 shadow-sm'
-  const base =
-    buttonClassName ||
-    cn(size, 'text-muted-foreground hover:bg-muted/50 transition-all')
+  const base = buttonClassName || cn(size, 'text-muted-foreground hover:bg-muted/50 transition-all')
 
   return (
     <div className={cn('flex items-center gap-1.5 no-drag', className)}>

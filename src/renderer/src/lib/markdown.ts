@@ -44,7 +44,9 @@ export async function noteToEditorHtml(content: string): Promise<string> {
 // lists `- [x]` are covered). Does pasted plain text look like Markdown
 // worth converting instead of inserting literally?
 export function looksLikeMarkdown(text: string): boolean {
-  return /^#{1,3}\s|^-{3,}$|^\*{3,}$|^```|^\$\$|^>\s|^\*\s|^\d+\.\s|^- \[[x ]\]|^\[[x ]\]/m.test(text)
+  return /^#{1,3}\s|^-{3,}$|^\*{3,}$|^```|^\$\$|^>\s|^\*\s|^\d+\.\s|^- \[[x ]\]|^\[[x ]\]/m.test(
+    text
+  )
 }
 
 // TipTap editorProps.handlePaste: pasted Markdown becomes rich content

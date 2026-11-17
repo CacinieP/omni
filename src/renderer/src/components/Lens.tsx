@@ -118,10 +118,10 @@ function Lens(): React.JSX.Element {
   // screen rectangle; fullscreen/window mode records the stream directly.
   const executeCapture = useCallback(async () => {
     const screenSource =
-      sources.find((s) => displayInfoRef.current && s.display_id === displayInfoRef.current.displayId) ||
-      sources.find((s) => s.id.startsWith('screen'))
-    const sourceId =
-      captureMode === 'app' ? selectedSource?.id : screenSource?.id || 'screen:0:0'
+      sources.find(
+        (s) => displayInfoRef.current && s.display_id === displayInfoRef.current.displayId
+      ) || sources.find((s) => s.id.startsWith('screen'))
+    const sourceId = captureMode === 'app' ? selectedSource?.id : screenSource?.id || 'screen:0:0'
     if (!sourceId) {
       setAudioNotice('No screen source available for capture.')
       return
@@ -144,7 +144,10 @@ function Lens(): React.JSX.Element {
         audio: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId } },
         notice: null
       })
-      attempts.push({ audio: true, notice: 'System audio capture failed — recording microphone only.' })
+      attempts.push({
+        audio: true,
+        notice: 'System audio capture failed — recording microphone only.'
+      })
     } else if (audioMode === 'mixed') {
       attempts.push({
         audio: true,
@@ -166,7 +169,10 @@ function Lens(): React.JSX.Element {
     let notice: string | null = null
     for (const a of attempts) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: a.audio, video: videoConstraint })
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: a.audio,
+          video: videoConstraint
+        })
         notice = a.notice
         break
       } catch {
@@ -346,9 +352,12 @@ function Lens(): React.JSX.Element {
                 <Video className="w-8 h-8" />
               </div>
               <div>
-                <h3 className="text-xl font-black uppercase tracking-widest mb-2">Ready to Record?</h3>
+                <h3 className="text-xl font-black uppercase tracking-widest mb-2">
+                  Ready to Record?
+                </h3>
                 <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">
-                  Mode: <span className="text-foreground">{captureMode}</span> | Audio: <span className="text-foreground">{audioMode}</span>
+                  Mode: <span className="text-foreground">{captureMode}</span> | Audio:{' '}
+                  <span className="text-foreground">{audioMode}</span>
                 </p>
                 {captureMode === 'area' && selection && (
                   <p className="text-[10px] text-muted-foreground mt-1 font-mono">
@@ -380,97 +389,125 @@ function Lens(): React.JSX.Element {
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background/90 backdrop-blur-xl border border-border rounded-xl p-4 shadow-2xl max-h-96 overflow-y-auto no-drag w-96 custom-scrollbar z-40 animate-in fade-in zoom-in-95">
           <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-2 sticky top-0 bg-background/90 p-2 z-10 flex justify-between items-center">
             <span>Select Window</span>
-            <button onClick={() => switchMode('fullscreen')} className="text-primary hover:underline">Cancel</button>
+            <button
+              onClick={() => switchMode('fullscreen')}
+              className="text-primary hover:underline"
+            >
+              Cancel
+            </button>
           </div>
           <div className="space-y-1">
-            {sources.filter(s => s.id.startsWith('window')).map(s => (
-              <button
-                key={s.id}
-                onClick={() => setSelectedSource(s)}
-                className={cn(
-                  "w-full flex items-center gap-3 p-2 rounded-lg text-left text-xs transition-colors group",
-                  selectedSource?.id === s.id ? "bg-primary text-primary-foreground" : "hover:bg-muted"
-                )}
-              >
-                <img src={s.thumbnail} className="w-10 h-10 rounded object-cover bg-black border border-border/20 group-hover:border-primary/50 transition-colors" />
-                <span className="truncate flex-1 font-medium">{s.name}</span>
-              </button>
-            ))}
+            {sources
+              .filter((s) => s.id.startsWith('window'))
+              .map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setSelectedSource(s)}
+                  className={cn(
+                    'w-full flex items-center gap-3 p-2 rounded-lg text-left text-xs transition-colors group',
+                    selectedSource?.id === s.id
+                      ? 'bg-primary text-primary-foreground'
+                      : 'hover:bg-muted'
+                  )}
+                >
+                  <img
+                    src={s.thumbnail}
+                    className="w-10 h-10 rounded object-cover bg-black border border-border/20 group-hover:border-primary/50 transition-colors"
+                  />
+                  <span className="truncate flex-1 font-medium">{s.name}</span>
+                </button>
+              ))}
           </div>
         </div>
       )}
 
       {/* Area Selection Overlay — fullscreen while selecting */}
-      {captureMode === 'area' && isSelecting && !recording && !showConfirm && countdown === null && (
-        <div
-          className="fixed inset-0 bg-black/40 cursor-crosshair z-[100] no-drag"
-          onMouseDown={(e) => {
-            selectionRef.current = { x: e.clientX, y: e.clientY, width: 0, height: 0 }
-            setSelection(selectionRef.current)
-          }}
-          onMouseMove={(e) => {
-            if (selectionRef.current && e.buttons === 1) {
-              const current = selectionRef.current
-              setSelection({ ...current, width: e.clientX - current.x, height: e.clientY - current.y })
-            }
-          }}
-          onMouseUp={() => {
-            const norm = normalizeSelection(selectionRef.current)
-            selectionRef.current = norm
-            if (norm && norm.width >= 8 && norm.height >= 8) {
-              void endAreaSelect(norm)
-            } else {
-              // Too small (or a stray click): cancel and restore the toolbar.
-              void endAreaSelect(null)
-            }
-          }}
-        >
-          {selection && (
-            <div
-              className="absolute border-2 border-primary bg-primary/10"
-              style={{
-                left: normalizeSelection(selection)?.x,
-                top: normalizeSelection(selection)?.y,
-                width: Math.abs(selection.width),
-                height: Math.abs(selection.height)
-              }}
-            >
-              <div className="absolute -top-6 left-0 bg-primary text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-lg">
-                {Math.abs(Math.round(selection.width))} x {Math.abs(Math.round(selection.height))}
+      {captureMode === 'area' &&
+        isSelecting &&
+        !recording &&
+        !showConfirm &&
+        countdown === null && (
+          <div
+            className="fixed inset-0 bg-black/40 cursor-crosshair z-[100] no-drag"
+            onMouseDown={(e) => {
+              selectionRef.current = { x: e.clientX, y: e.clientY, width: 0, height: 0 }
+              setSelection(selectionRef.current)
+            }}
+            onMouseMove={(e) => {
+              if (selectionRef.current && e.buttons === 1) {
+                const current = selectionRef.current
+                setSelection({
+                  ...current,
+                  width: e.clientX - current.x,
+                  height: e.clientY - current.y
+                })
+              }
+            }}
+            onMouseUp={() => {
+              const norm = normalizeSelection(selectionRef.current)
+              selectionRef.current = norm
+              if (norm && norm.width >= 8 && norm.height >= 8) {
+                void endAreaSelect(norm)
+              } else {
+                // Too small (or a stray click): cancel and restore the toolbar.
+                void endAreaSelect(null)
+              }
+            }}
+          >
+            {selection && (
+              <div
+                className="absolute border-2 border-primary bg-primary/10"
+                style={{
+                  left: normalizeSelection(selection)?.x,
+                  top: normalizeSelection(selection)?.y,
+                  width: Math.abs(selection.width),
+                  height: Math.abs(selection.height)
+                }}
+              >
+                <div className="absolute -top-6 left-0 bg-primary text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-lg">
+                  {Math.abs(Math.round(selection.width))} x {Math.abs(Math.round(selection.height))}
+                </div>
               </div>
+            )}
+            <div className="absolute top-10 left-1/2 -translate-x-1/2 bg-black/80 text-white px-4 py-2 rounded-full text-xs font-bold pointer-events-none border border-white/20">
+              Drag to select the recording area (release to confirm)
             </div>
-          )}
-          <div className="absolute top-10 left-1/2 -translate-x-1/2 bg-black/80 text-white px-4 py-2 rounded-full text-xs font-bold pointer-events-none border border-white/20">
-            Drag to select the recording area (release to confirm)
           </div>
-        </div>
-      )}
+        )}
 
       {/* Audio degradation notice */}
       {audioNotice && !isSelecting && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md bg-black/80 text-white text-[10px] px-4 py-2 rounded-xl border border-white/20 no-drag">
           {audioNotice}
-          <button onClick={() => setAudioNotice(null)} className="ml-2 text-primary font-bold">✕</button>
+          <button onClick={() => setAudioNotice(null)} className="ml-2 text-primary font-bold">
+            ✕
+          </button>
         </div>
       )}
 
       {/* Draggable Toolbar */}
       <div
         className={cn(
-          "fixed z-[60] flex items-center gap-4 p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20",
-          isDragging ? "shadow-none opacity-90 scale-[1.01]" : "hover:shadow-primary/10 hover:ring-primary/30",
-          (showConfirm || countdown !== null || isSelecting) && "opacity-0 pointer-events-none"
+          'fixed z-[60] flex items-center gap-4 p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20',
+          isDragging
+            ? 'shadow-none opacity-90 scale-[1.01]'
+            : 'hover:shadow-primary/10 hover:ring-primary/30',
+          (showConfirm || countdown !== null || isSelecting) && 'opacity-0 pointer-events-none'
         )}
         style={{ left: position.x, top: position.y }}
         onMouseDown={startDrag}
       >
-
         {/* Capture Modes (Labeled & Clear) */}
         {!recording && (
           <div className="flex bg-muted/60 rounded-xl p-1 border border-border/20 gap-1">
             <button
               onClick={() => switchMode('fullscreen')}
-              className={cn("px-3 py-2 rounded-lg flex items-center gap-2 transition-all", captureMode === 'fullscreen' ? "bg-background text-primary shadow-sm ring-1 ring-border/20" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+              className={cn(
+                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                captureMode === 'fullscreen'
+                  ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
               title="Record Full Screen"
             >
               <Scan className="w-4 h-4" />
@@ -478,17 +515,28 @@ function Lens(): React.JSX.Element {
             </button>
             <button
               onClick={beginAreaSelect}
-              className={cn("px-3 py-2 rounded-lg flex items-center gap-2 transition-all", captureMode === 'area' ? "bg-background text-primary shadow-sm ring-1 ring-border/20" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+              className={cn(
+                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                captureMode === 'area'
+                  ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
               title="Record Selected Area"
             >
               <Crop className="w-4 h-4" />
               <span className="text-[10px] font-bold uppercase tracking-wide">
-                Area{selection ? ` ${Math.round(selection.width)}×${Math.round(selection.height)}` : ''}
+                Area
+                {selection ? ` ${Math.round(selection.width)}×${Math.round(selection.height)}` : ''}
               </span>
             </button>
             <button
               onClick={() => switchMode('app')}
-              className={cn("px-3 py-2 rounded-lg flex items-center gap-2 transition-all", captureMode === 'app' ? "bg-background text-primary shadow-sm ring-1 ring-border/20" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+              className={cn(
+                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                captureMode === 'app'
+                  ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
               title="Record Specific Window"
             >
               <Layers className="w-4 h-4" />
@@ -502,24 +550,39 @@ function Lens(): React.JSX.Element {
         {/* Record Action Button (Prominent) */}
         <button
           onClick={recording ? stopCapture : requestCapture}
-          disabled={((!selectedSource && captureMode === 'app') || (!selection && captureMode === 'area')) && !recording}
+          disabled={
+            ((!selectedSource && captureMode === 'app') ||
+              (!selection && captureMode === 'area')) &&
+            !recording
+          }
           className={cn(
-            "h-10 pl-3 pr-4 rounded-xl flex items-center gap-2 font-black uppercase text-xs tracking-wider shadow-lg transition-all active:scale-95",
+            'h-10 pl-3 pr-4 rounded-xl flex items-center gap-2 font-black uppercase text-xs tracking-wider shadow-lg transition-all active:scale-95',
             recording
-              ? "bg-red-500 hover:bg-red-600 text-white animate-pulse"
-              : "bg-primary hover:bg-primary/90 text-primary-foreground",
-            ((!selectedSource && captureMode === 'app') || (!selection && captureMode === 'area')) && !recording && "opacity-50 grayscale cursor-not-allowed"
+              ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse'
+              : 'bg-primary hover:bg-primary/90 text-primary-foreground',
+            ((!selectedSource && captureMode === 'app') ||
+              (!selection && captureMode === 'area')) &&
+              !recording &&
+              'opacity-50 grayscale cursor-not-allowed'
           )}
         >
           {recording ? <StopCircle className="w-5 h-5" /> : <Video className="w-5 h-5 ml-1" />}
-          <span>{recording ? "Stop Rec" : "Start Rec"}</span>
+          <span>{recording ? 'Stop Rec' : 'Start Rec'}</span>
         </button>
 
         <div className="w-px h-8 bg-border/20" />
 
         {/* Window Controls */}
         <div className="flex items-center gap-1">
-          <button onClick={toggleTopmost} className={cn("p-2 rounded-lg transition-all", isTopmost ? "text-primary bg-primary/10" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
+          <button
+            onClick={toggleTopmost}
+            className={cn(
+              'p-2 rounded-lg transition-all',
+              isTopmost
+                ? 'text-primary bg-primary/10'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            )}
+          >
             {isTopmost ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
           </button>
           <WindowControls

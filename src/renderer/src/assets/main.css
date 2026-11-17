@@ -191,7 +191,8 @@ pre {
 }
 
 /* Enhanced Markdown Images */
-.ProseMirror img, .markdown-body img {
+.ProseMirror img,
+.markdown-body img {
   @apply rounded-xl border border-border/50 shadow-lg my-6 max-w-full h-auto object-cover block mx-auto transition-transform hover:scale-[1.01];
 }
 

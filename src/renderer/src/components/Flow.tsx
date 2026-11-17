@@ -21,11 +21,11 @@ import {
   PanelLeft,
   PanelRight,
   Camera,
-
   Box
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
+import { clampTimerMinutes } from '../lib/timer'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -33,9 +33,19 @@ function Flow(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [timer, setTimer] = useState(25 * 60)
   const [isTimerRunning, setIsTimerRunning] = useState(false)
-  const [timerSetup, setTimerSetup] = useState({ show: false, task: 'Focus Task', tags: '', duration: 25 })
+  const [timerSetup, setTimerSetup] = useState({
+    show: false,
+    task: 'Focus Task',
+    tags: '',
+    duration: 25
+  })
   const [startTime, setStartTime] = useState<number | null>(null)
-  const [reviewMode, setReviewMode] = useState<{ show: boolean; task: string; tags: string; duration: number }>({
+  const [reviewMode, setReviewMode] = useState<{
+    show: boolean
+    task: string
+    tags: string
+    duration: number
+  }>({
     show: false,
     task: '',
     tags: '',
@@ -88,7 +98,7 @@ function Flow(): React.JSX.Element {
   useEffect(() => {
     const loadSettings = async () => {
       const pSettings = await window.api.pomodoroGetSettings()
-      if (pSettings) setPomodoroSettings(pSettings)
+      if (pSettings) setPomodoroSettings({ ...pSettings, focusGoal: pSettings.focusGoal ?? 120 })
       const aSettings = await window.api.aiGetSettings()
       if (aSettings) setAiSettings(aSettings)
       const top = await window.api.windowIsTopmost()
@@ -197,7 +207,9 @@ function Flow(): React.JSX.Element {
           {state.loading && <Loader2 className="w-3 h-3 animate-spin" />}
           {state.loading ? 'Detecting…' : 'Detect Models'}
         </button>
-        {state.error && <p className="text-[10px] text-red-500 break-all leading-relaxed">{state.error}</p>}
+        {state.error && (
+          <p className="text-[10px] text-red-500 break-all leading-relaxed">{state.error}</p>
+        )}
         {state.models && state.models.length > 0 && (
           <div className="max-h-32 overflow-y-auto custom-scrollbar border border-border/40 rounded-lg divide-y divide-border/30">
             {state.models.map((m) => (
@@ -305,11 +317,18 @@ function Flow(): React.JSX.Element {
       finishSession()
     }
     return () => clearInterval(interval)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- timer ticks re-run this effect every second, so finishSession's closure is always fresh; adding it would only churn the interval
   }, [isTimerRunning, timer])
 
   // No redundant effect needed if submitReview/finishSession handle it
 
-  const logFocusSession = async (start: number, end: number, task: string, tags: string, review?: string) => {
+  const logFocusSession = async (
+    start: number,
+    end: number,
+    task: string,
+    tags: string,
+    review?: string
+  ) => {
     const startDate = new Date(start)
     const endDate = new Date(end)
     const formatClock = (d: Date) =>
@@ -353,8 +372,11 @@ function Flow(): React.JSX.Element {
       const lines = content.split('\n')
       for (let i = lines.length - 1; i >= 0; i--) {
         // Match approximate line content to find the entry to update
-        if (lines[i].includes(`| ${reviewMode.task} |`) && lines[i].includes(`| ${reviewMode.duration}m |`)) {
-          // We need to robustly replace the line. 
+        if (
+          lines[i].includes(`| ${reviewMode.task} |`) &&
+          lines[i].includes(`| ${reviewMode.duration}m |`)
+        ) {
+          // We need to robustly replace the line.
           // Construct the expected new line
           // Wait, we don't have start/end time here easily unless we stored it in reviewMode or passed it.
           // But we can just replace the review part and tags part if we are careful.
@@ -393,8 +415,7 @@ function Flow(): React.JSX.Element {
   const startCustomTimer = () => {
     // Clearing the input yields NaN/0 — never start a NaN timer; clamp to a
     // sane 1..600 minute range with a 25 minute default.
-    const raw = Math.round(timerSetup.duration)
-    const minutes = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 600) : 25
+    const minutes = clampTimerMinutes(timerSetup.duration)
     setTimer(minutes * 60)
     setIsTimerRunning(true)
     setStartTime(Date.now())
@@ -464,23 +485,26 @@ function Flow(): React.JSX.Element {
   return (
     <div className="h-screen w-full flex items-center justify-center cursor-default select-none transition-colors duration-500 bg-background text-foreground overflow-hidden relative">
       <div className="w-full h-full bg-card overflow-hidden flex font-sans relative">
-
         {/* Sidebar Toggle */}
         <button
           onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
           className={cn(
-            "absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform",
-            isSidebarCollapsed ? "left-4 translate-x-0" : "left-[320px] -translate-x-1/2"
+            'absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform',
+            isSidebarCollapsed ? 'left-4 translate-x-0' : 'left-[320px] -translate-x-1/2'
           )}
         >
-          {isSidebarCollapsed ? <PanelRight className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+          {isSidebarCollapsed ? (
+            <PanelRight className="w-4 h-4" />
+          ) : (
+            <PanelLeft className="w-4 h-4" />
+          )}
         </button>
 
         {/* Sidebar Explorer */}
         <div
           className={cn(
-            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
-            isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
+            'border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out',
+            isSidebarCollapsed ? 'w-0 opacity-0 pointer-events-none overflow-hidden' : 'w-80'
           )}
         >
           {/* Sidebar Header */}
@@ -549,7 +573,6 @@ function Flow(): React.JSX.Element {
               <span className="text-sm font-bold uppercase tracking-wider">Open Lens</span>
             </button>
 
-
             <div className="h-px bg-border/20 my-4 mx-2" />
 
             <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2 px-2">
@@ -559,24 +582,30 @@ function Flow(): React.JSX.Element {
               .sort((a, b) => (b.birthtimeMs || 0) - (a.birthtimeMs || 0))
               .slice(0, 5)
               .map((file) => (
-              <button
-                key={file.path}
-                onClick={() => {
-                  if (file.type === 'note') {
-                    window.api.editorOpenFile({ path: file.path, type: 'note' })
-                  } else {
-                    openVault()
-                  }
-                }}
-                className="w-full flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group cursor-pointer text-left"
-                title={`Open ${file.name}`}
-              >
-                <div className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground">
-                  {file.type === 'note' ? <FileText className="w-3 h-3" /> : file.type === 'video' ? <Film className="w-3 h-3" /> : <ImageIcon className="w-3 h-3" />}
-                </div>
-                <span className="text-[10px] font-bold truncate flex-1">{file.name}</span>
-              </button>
-            ))}
+                <button
+                  key={file.path}
+                  onClick={() => {
+                    if (file.type === 'note') {
+                      window.api.editorOpenFile({ path: file.path, type: 'note' })
+                    } else {
+                      openVault()
+                    }
+                  }}
+                  className="w-full flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group cursor-pointer text-left"
+                  title={`Open ${file.name}`}
+                >
+                  <div className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground">
+                    {file.type === 'note' ? (
+                      <FileText className="w-3 h-3" />
+                    ) : file.type === 'video' ? (
+                      <Film className="w-3 h-3" />
+                    ) : (
+                      <ImageIcon className="w-3 h-3" />
+                    )}
+                  </div>
+                  <span className="text-[10px] font-bold truncate flex-1">{file.name}</span>
+                </button>
+              ))}
           </div>
 
           {/* Sidebar Footer */}
@@ -642,7 +671,7 @@ function Flow(): React.JSX.Element {
             <button
               onClick={async () => {
                 const res = await window.api.importFile('Library')
-                if (res.imported > 0) await fetchAllFiles()
+                if (res && res.imported > 0) await fetchAllFiles()
               }}
               className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95"
               title="Import to Vault"
@@ -698,39 +727,42 @@ function Flow(): React.JSX.Element {
                         </div>
                       </div>
                     ) : (
-                    <button
-                      onClick={() => {
-                        if (result.type === 'note') {
-                          window.api.editorOpenFile({ path: result.path, type: 'note' })
-                        } else {
-                          openVault()
-                        }
-                      }}
-                      className="flex items-center gap-3 flex-1 min-w-0"
-                    >
-                      <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
-                        {result.type === 'note' ? (
-                          <FileText className="w-4 h-4" />
-                        ) : result.type === 'video' ? (
-                          <Video className="w-4 h-4" />
-                        ) : (
-                          <ImageIcon className="w-4 h-4" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1 text-left">
-                        <div className="font-bold text-sm truncate">{result.name}</div>
-                        <div className="flex flex-wrap gap-1 mt-0.5">
-                          {(tagsMap[result.path] || []).map((t) => (
-                            <span key={t} className="text-[8px] px-1 py-px bg-primary/10 text-primary rounded uppercase font-bold tracking-wider">
-                              {t}
-                            </span>
-                          ))}
-                          <div className="text-[10px] text-muted-foreground truncate opacity-50">
-                            {result.path}
+                      <button
+                        onClick={() => {
+                          if (result.type === 'note') {
+                            window.api.editorOpenFile({ path: result.path, type: 'note' })
+                          } else {
+                            openVault()
+                          }
+                        }}
+                        className="flex items-center gap-3 flex-1 min-w-0"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
+                          {result.type === 'note' ? (
+                            <FileText className="w-4 h-4" />
+                          ) : result.type === 'video' ? (
+                            <Video className="w-4 h-4" />
+                          ) : (
+                            <ImageIcon className="w-4 h-4" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 text-left">
+                          <div className="font-bold text-sm truncate">{result.name}</div>
+                          <div className="flex flex-wrap gap-1 mt-0.5">
+                            {(tagsMap[result.path] || []).map((t) => (
+                              <span
+                                key={t}
+                                className="text-[8px] px-1 py-px bg-primary/10 text-primary rounded uppercase font-bold tracking-wider"
+                              >
+                                {t}
+                              </span>
+                            ))}
+                            <div className="text-[10px] text-muted-foreground truncate opacity-50">
+                              {result.path}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
                     )}
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
@@ -798,7 +830,9 @@ function Flow(): React.JSX.Element {
                             >
                               <div className="flex-1 min-w-0 pr-4">
                                 <div className="flex items-center gap-2 mb-0.5">
-                                  <span className="font-bold text-foreground truncate">{s.task}</span>
+                                  <span className="font-bold text-foreground truncate">
+                                    {s.task}
+                                  </span>
                                   <span className="text-[10px] text-muted-foreground shrink-0">
                                     {s.start} - {s.end}
                                   </span>
@@ -931,13 +965,19 @@ function Flow(): React.JSX.Element {
                         value={pomodoroSettings.weeklyDay}
                         onChange={(e) => saveSettings({ weeklyDay: parseInt(e.target.value, 10) })}
                       >
-                        {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(
-                          (d, i) => (
-                            <option key={d} value={i}>
-                              {d}
-                            </option>
-                          )
-                        )}
+                        {[
+                          'Sunday',
+                          'Monday',
+                          'Tuesday',
+                          'Wednesday',
+                          'Thursday',
+                          'Friday',
+                          'Saturday'
+                        ].map((d, i) => (
+                          <option key={d} value={i}>
+                            {d}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -971,8 +1011,9 @@ function Flow(): React.JSX.Element {
                         Change Location
                       </button>
                       <p className="text-[10px] text-muted-foreground">
-                        The change is saved to AppConfig.json and applies immediately and after restart.
-                        Existing files are not moved automatically — copy them over if you want to keep them.
+                        The change is saved to AppConfig.json and applies immediately and after
+                        restart. Existing files are not moved automatically — copy them over if you
+                        want to keep them.
                       </p>
                     </div>
                   </div>
@@ -1019,7 +1060,12 @@ function Flow(): React.JSX.Element {
                       <p className="text-[10px] text-muted-foreground">
                         Select which audio source should be captured during Lens screen recordings.
                         {window.electron?.process?.platform !== 'win32' && (
-                          <> System/mixed are disabled here: macOS/Linux cannot capture system audio without a loopback device (e.g. BlackHole) — install one and pick it as the microphone input.</>
+                          <>
+                            {' '}
+                            System/mixed are disabled here: macOS/Linux cannot capture system audio
+                            without a loopback device (e.g. BlackHole) — install one and pick it as
+                            the microphone input.
+                          </>
                         )}
                       </p>
                     </div>
@@ -1059,7 +1105,10 @@ function Flow(): React.JSX.Element {
                           <button
                             onClick={async () => {
                               await window.api.aiClearKey('vlm')
-                              setAiSettings((st) => ({ ...st, vlm: { ...st.vlm, hasKey: false, keyHint: '' } }))
+                              setAiSettings((st) => ({
+                                ...st,
+                                vlm: { ...st.vlm, hasKey: false, keyHint: '' }
+                              }))
                               setKeyDrafts((d) => ({ ...d, vlm: '' }))
                             }}
                             className="text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors text-left"
@@ -1117,7 +1166,10 @@ function Flow(): React.JSX.Element {
                           <button
                             onClick={async () => {
                               await window.api.aiClearKey('text')
-                              setAiSettings((st) => ({ ...st, text: { ...st.text, hasKey: false, keyHint: '' } }))
+                              setAiSettings((st) => ({
+                                ...st,
+                                text: { ...st.text, hasKey: false, keyHint: '' }
+                              }))
                               setKeyDrafts((d) => ({ ...d, text: '' }))
                             }}
                             className="text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors text-left"
@@ -1198,7 +1250,9 @@ function Flow(): React.JSX.Element {
                   />
                   <div className="flex justify-end gap-2">
                     <button
-                      onClick={() => setReviewMode({ show: false, task: '', tags: '', duration: 0 })}
+                      onClick={() =>
+                        setReviewMode({ show: false, task: '', tags: '', duration: 0 })
+                      }
                       className="px-4 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
                       title="Discard Reflection"
                     >
@@ -1218,7 +1272,6 @@ function Flow(): React.JSX.Element {
 
             {/* Content Area */}
             <div className="flex-1 overflow-auto custom-scrollbar p-6 space-y-3">
-
               {/* Focus Card */}
               <div
                 className={cn(
@@ -1231,7 +1284,11 @@ function Flow(): React.JSX.Element {
                 title={isTimerRunning ? 'Terminate Focus Session' : 'Initialize Focus Mode'}
               >
                 <div className="w-20 h-20 rounded-[2rem] bg-card flex items-center justify-center text-primary group-hover:scale-110 transition-transform shadow-xl">
-                  {isTimerRunning ? <CheckCircle2 className="w-10 h-10" /> : <Clock className="w-10 h-10" />}
+                  {isTimerRunning ? (
+                    <CheckCircle2 className="w-10 h-10" />
+                  ) : (
+                    <Clock className="w-10 h-10" />
+                  )}
                 </div>
                 <div className="flex-1">
                   <h3 className="text-2xl font-black uppercase tracking-widest leading-none mb-2">
@@ -1261,7 +1318,9 @@ function Flow(): React.JSX.Element {
                   <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-1">
                     Focused Today
                   </div>
-                  <div className="text-3xl font-light tracking-tighter">{(stats.minutes / 60).toFixed(1)}h</div>
+                  <div className="text-3xl font-light tracking-tighter">
+                    {(stats.minutes / 60).toFixed(1)}h
+                  </div>
                 </div>
               </div>
 
@@ -1269,10 +1328,14 @@ function Flow(): React.JSX.Element {
               {timerSetup.show && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-matte-black/60 backdrop-blur-md p-6">
                   <div className="w-full max-w-md bg-card border border-border/50 rounded-[2.5rem] shadow-2xl p-8 animate-in zoom-in-95">
-                    <h3 className="text-xl font-black uppercase tracking-widest mb-6">Initialize Focus</h3>
+                    <h3 className="text-xl font-black uppercase tracking-widest mb-6">
+                      Initialize Focus
+                    </h3>
                     <div className="space-y-6">
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Task Identifier</label>
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                          Task Identifier
+                        </label>
                         <input
                           className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
                           placeholder="What are we focusing on?"
@@ -1281,13 +1344,19 @@ function Flow(): React.JSX.Element {
                         />
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Duration (Minutes)</label>
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                          Duration (Minutes)
+                        </label>
                         <input
                           type="number"
                           min={1}
                           max={600}
                           className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
-                          value={Number.isFinite(timerSetup.duration) && timerSetup.duration > 0 ? timerSetup.duration : ''}
+                          value={
+                            Number.isFinite(timerSetup.duration) && timerSetup.duration > 0
+                              ? timerSetup.duration
+                              : ''
+                          }
                           onChange={(e) => {
                             const n = parseInt(e.target.value, 10)
                             setTimerSetup({ ...timerSetup, duration: Number.isFinite(n) ? n : 0 })
@@ -1295,7 +1364,9 @@ function Flow(): React.JSX.Element {
                         />
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Tags (comma separated)</label>
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                          Tags (comma separated)
+                        </label>
                         <input
                           className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
                           placeholder="deep-work, study"

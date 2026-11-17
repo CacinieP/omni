@@ -32,7 +32,12 @@ import {
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
 import WindowControls from './WindowControls'
-import { htmlToMarkdown, markdownToHtml, noteToEditorHtml, markdownPasteHandler } from '../lib/markdown'
+import {
+  htmlToMarkdown,
+  markdownToHtml,
+  noteToEditorHtml,
+  markdownPasteHandler
+} from '../lib/markdown'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
 
@@ -132,7 +137,7 @@ function Editor(): React.JSX.Element {
 
   const handleImport = async () => {
     const res = await window.api.importFile('Notes')
-    if (res.imported > 0) loadFiles()
+    if (res && res.imported > 0) loadFiles()
   }
 
   const handleAddTag = async (path: string) => {
@@ -157,12 +162,13 @@ function Editor(): React.JSX.Element {
     }
     window.addEventListener('click', handleClick)
     return () => window.removeEventListener('click', handleClick)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: loadFiles/checkTopmost are stable one-shot loaders, not render-derived
   }, [])
 
-  const filteredFiles = files.filter(f => {
+  const filteredFiles = files.filter((f) => {
     const matchesName = f.name.toLowerCase().includes(searchQuery.toLowerCase())
     const itemTags = tagsMap[f.path] || []
-    const matchesTag = itemTags.some(t => t.toLowerCase().includes(searchQuery.toLowerCase()))
+    const matchesTag = itemTags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
     return matchesName || matchesTag
   })
 
@@ -205,9 +211,11 @@ function Editor(): React.JSX.Element {
   openFileRef.current = openFile
   useEffect(() => {
     window.api.takePendingEditorFile().then((pending) => {
-      if (pending?.path) openFileRef.current(pending as { path: string; type: "note" | "video" })
+      if (pending?.path) openFileRef.current(pending as { path: string; type: 'note' | 'video' })
     })
-    return window.api.onEditorOpenFile((payload) => openFileRef.current(payload as { path: string; type: "note" | "video" }))
+    return window.api.onEditorOpenFile((payload) =>
+      openFileRef.current(payload as { path: string; type: 'note' | 'video' })
+    )
   }, [])
 
   const saveNote = useCallback(async () => {
@@ -358,7 +366,14 @@ function Editor(): React.JSX.Element {
   const handleRenameSubmit = async () => {
     if (renaming) {
       const trimmedName = renaming.newName.trim()
-      if (!trimmedName || trimmedName === renaming.path.split('/').pop()?.replace(/\.[^.]+$/, '')) {
+      if (
+        !trimmedName ||
+        trimmedName ===
+          renaming.path
+            .split('/')
+            .pop()
+            ?.replace(/\.[^.]+$/, '')
+      ) {
         setRenaming(null)
         return
       }
@@ -432,8 +447,6 @@ function Editor(): React.JSX.Element {
     }
   }
 
-
-
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
@@ -486,18 +499,22 @@ function Editor(): React.JSX.Element {
       <button
         onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         className={cn(
-          "absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform",
-          isSidebarCollapsed ? "left-4 translate-x-0" : "left-[320px] -translate-x-1/2"
+          'absolute top-1/2 -translate-y-1/2 z-40 p-2 bg-card border border-border rounded-full shadow-xl hover:bg-primary hover:text-white transition-all transform',
+          isSidebarCollapsed ? 'left-4 translate-x-0' : 'left-[320px] -translate-x-1/2'
         )}
       >
-        {isSidebarCollapsed ? <PanelRight className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+        {isSidebarCollapsed ? (
+          <PanelRight className="w-4 h-4" />
+        ) : (
+          <PanelLeft className="w-4 h-4" />
+        )}
       </button>
 
       {/* Sidebar / Asset Navigator */}
       <div
         className={cn(
-            "border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out",
-          isSidebarCollapsed ? "w-0 opacity-0 pointer-events-none overflow-hidden" : "w-80"
+          'border-r border-border/30 flex flex-col bg-muted/20 relative drag shrink-0 transition-all duration-300 ease-in-out',
+          isSidebarCollapsed ? 'w-0 opacity-0 pointer-events-none overflow-hidden' : 'w-80'
         )}
       >
         <div className="flex border-b border-border/30 px-6 py-8 items-center justify-between no-drag">
@@ -602,10 +619,10 @@ function Editor(): React.JSX.Element {
                           <span
                             key={t}
                             className={cn(
-                              "text-[8px] px-1.5 py-0.5 rounded uppercase tracking-wider font-bold",
+                              'text-[8px] px-1.5 py-0.5 rounded uppercase tracking-wider font-bold',
                               activeFile?.path === file.path
-                                ? "bg-white/20 text-white/90"
-                                : "bg-muted/80 text-muted-foreground/70"
+                                ? 'bg-white/20 text-white/90'
+                                : 'bg-muted/80 text-muted-foreground/70'
                             )}
                           >
                             {t}
@@ -617,10 +634,10 @@ function Editor(): React.JSX.Element {
                             setShowTagInput(file.path)
                           }}
                           className={cn(
-                            "opacity-0 group-hover/item:opacity-100 transition-opacity text-[8px] px-1.5 py-0.5 rounded uppercase tracking-wider font-bold flex items-center gap-1",
+                            'opacity-0 group-hover/item:opacity-100 transition-opacity text-[8px] px-1.5 py-0.5 rounded uppercase tracking-wider font-bold flex items-center gap-1',
                             activeFile?.path === file.path
-                              ? "bg-white/10 hover:bg-white/30 text-white/80"
-                              : "bg-primary/5 hover:bg-primary/20 text-primary/70"
+                              ? 'bg-white/10 hover:bg-white/30 text-white/80'
+                              : 'bg-primary/5 hover:bg-primary/20 text-primary/70'
                           )}
                         >
                           <Plus className="w-2 h-2" /> Tag
@@ -648,8 +665,6 @@ function Editor(): React.JSX.Element {
             </div>
           ))}
         </div>
-
-
       </div>
 
       {/* Main Stage */}
@@ -692,7 +707,10 @@ function Editor(): React.JSX.Element {
                       title="Click to rename"
                     >
                       <h2 className="text-lg font-bold tracking-tight text-foreground truncate max-w-sm group-hover:text-primary transition-colors">
-                        {activeFile.path.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '')}
+                        {activeFile.path
+                          .split(/[/\\]/)
+                          .pop()
+                          ?.replace(/\.[^.]+$/, '')}
                       </h2>
                       <Edit2 className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-all" />
                     </div>
@@ -732,7 +750,11 @@ function Editor(): React.JSX.Element {
                   <button
                     onClick={saveNote}
                     className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20 mr-2"
-                    title={saveState === 'error' ? `Save failed: ${saveError} — click to retry` : 'Save Asset to Disk (autosaves while typing)'}
+                    title={
+                      saveState === 'error'
+                        ? `Save failed: ${saveError} — click to retry`
+                        : 'Save Asset to Disk (autosaves while typing)'
+                    }
                   >
                     {saveState === 'saving' ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -743,7 +765,11 @@ function Editor(): React.JSX.Element {
                     ) : (
                       <Save className="w-4 h-4" />
                     )}
-                    {saveState === 'error' ? 'Retry Save' : saveState === 'saved' ? 'Saved' : 'Publish'}
+                    {saveState === 'error'
+                      ? 'Retry Save'
+                      : saveState === 'saved'
+                        ? 'Saved'
+                        : 'Publish'}
                   </button>
 
                   {/* AI Assist */}
@@ -794,7 +820,8 @@ function Editor(): React.JSX.Element {
                           </button>
                         </div>
                         <p className="text-[9px] text-muted-foreground/60 mt-2">
-                          Uses Settings → AI Models → General Intelligence. Configure it in the Flow window.
+                          Uses Settings → AI Models → General Intelligence. Configure it in the Flow
+                          window.
                         </p>
                       </div>
                     )}
@@ -942,7 +969,9 @@ function Editor(): React.JSX.Element {
                   </div>
                   <div className="text-left">
                     <div className="text-sm font-bold">New Blank Note</div>
-                    <p className="text-[10px] text-muted-foreground uppercase font-medium">Create an empty markdown file</p>
+                    <p className="text-[10px] text-muted-foreground uppercase font-medium">
+                      Create an empty markdown file
+                    </p>
                   </div>
                 </div>
                 <div className="w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground group-hover:text-primary transition-colors">
@@ -952,7 +981,9 @@ function Editor(): React.JSX.Element {
 
               <div className="relative py-2 flex items-center">
                 <div className="flex-grow border-t border-border/20"></div>
-                <span className="flex-shrink mx-4 text-[9px] font-black uppercase text-muted-foreground/50 tracking-widest">or clip from web</span>
+                <span className="flex-shrink mx-4 text-[9px] font-black uppercase text-muted-foreground/50 tracking-widest">
+                  or clip from web
+                </span>
                 <div className="flex-grow border-t border-border/20"></div>
               </div>
 
