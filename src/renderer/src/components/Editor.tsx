@@ -165,6 +165,19 @@ function Editor(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: loadFiles/checkTopmost are stable one-shot loaders, not render-derived
   }, [])
 
+  // Pick up files created/imported in other windows when this one refocuses.
+  const loadFilesRef = useRef(loadFiles)
+  useEffect(() => {
+    loadFilesRef.current = loadFiles
+  })
+  useEffect(() => {
+    const onFocus = () => {
+      void loadFilesRef.current()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
   const filteredFiles = files.filter((f) => {
     const matchesName = f.name.toLowerCase().includes(searchQuery.toLowerCase())
     const itemTags = tagsMap[f.path] || []
