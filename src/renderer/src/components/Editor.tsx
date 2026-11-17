@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import Image from '@tiptap/extension-image'
 import {
   FileText,
   Save,
@@ -23,7 +24,10 @@ import {
   PanelLeft,
   PanelRight,
   Presentation,
-  FileType
+  FileType,
+  Sparkles,
+  Check,
+  AlertCircle
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import MindMap from './MindMap'
@@ -68,10 +72,20 @@ function Editor(): React.JSX.Element {
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [, forceUpdate] = useState(0)
+  // Save lifecycle: idle → saving → saved | error. Autosave keeps this honest.
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveError, setSaveError] = useState('')
+  // AI Assist (uses the configured General Intelligence endpoint)
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiError, setAiError] = useState('')
 
   // Editor setup
   const editor = useEditor({
-    extensions: [StarterKit],
+    // Image: video snapshots and Vault VLM analyses insert <img>/![...](...);
+    // without this extension TipTap's schema silently strips them on save.
+    extensions: [StarterKit, Image.configure({ allowBase64: false })],
     content: '# Hello OmniEditor',
     editorProps: {
       ...markdownPasteHandler(),
@@ -197,11 +211,63 @@ function Editor(): React.JSX.Element {
   }, [])
 
   const saveNote = useCallback(async () => {
-    if (activeFile && activeFile.type === 'note' && editor) {
+    if (!activeFile || activeFile.type !== 'note' || !editor) return
+    setSaveState('saving')
+    try {
       const content = htmlToMarkdown(editor.getHTML())
       await window.api.writeFile(activeFile.path, content)
+      setSaveState('saved')
+      setSaveError('')
+    } catch (e: any) {
+      // A failed write must never be silent: surface it and keep the content
+      // in the editor so the user can retry.
+      console.error('Save failed', e)
+      setSaveState('error')
+      setSaveError(e?.message || 'Unknown write error')
     }
   }, [activeFile, editor])
+
+  // Debounced autosave: every edit lands on disk ~1.2s after typing stops.
+  // Switching files cancels the pending timer (cleanup), so a late save can
+  // never write the previous note's content into the new file.
+  useEffect(() => {
+    if (!editor || !activeFile || activeFile.type !== 'note') return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onUpdate = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void saveNote(), 1200)
+    }
+    editor.on('update', onUpdate)
+    return () => {
+      editor.off('update', onUpdate)
+      clearTimeout(timer)
+    }
+  }, [editor, activeFile, saveNote])
+
+  const runAiAssist = async (): Promise<void> => {
+    if (!editor || !aiPrompt.trim() || aiBusy) return
+    setAiBusy(true)
+    setAiError('')
+    try {
+      const md = htmlToMarkdown(editor.getHTML())
+      const reply = await window.api.aiTextChat([
+        {
+          role: 'system',
+          content:
+            'You are a writing assistant inside a Markdown note app. Reply with Markdown only, no preamble or code fences around the whole answer. Match the language of the note and the instruction.'
+        },
+        { role: 'user', content: `Instruction: ${aiPrompt.trim()}\n\n---\nNote content:\n${md}` }
+      ])
+      editor.commands.focus('end')
+      editor.commands.insertContent(await markdownToHtml(`\n\n---\n\n${reply}\n`))
+      setAiOpen(false)
+      setAiPrompt('')
+    } catch (e: any) {
+      setAiError(e?.message || 'AI request failed')
+    } finally {
+      setAiBusy(false)
+    }
+  }
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -325,7 +391,6 @@ function Editor(): React.JSX.Element {
       } catch (e) {
         console.error(e)
       }
-      setRenaming(null)
       setRenaming(null)
     }
   }
@@ -666,11 +731,74 @@ function Editor(): React.JSX.Element {
                   </div>
                   <button
                     onClick={saveNote}
-                    className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20 mr-4"
-                    title="Save Asset to Disk"
+                    className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20 mr-2"
+                    title={saveState === 'error' ? `Save failed: ${saveError} — click to retry` : 'Save Asset to Disk (autosaves while typing)'}
                   >
-                    <Save className="w-4 h-4" /> Publish
+                    {saveState === 'saving' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : saveState === 'error' ? (
+                      <AlertCircle className="w-4 h-4" />
+                    ) : saveState === 'saved' ? (
+                      <Check className="w-4 h-4" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    {saveState === 'error' ? 'Retry Save' : saveState === 'saved' ? 'Saved' : 'Publish'}
                   </button>
+
+                  {/* AI Assist */}
+                  <div className="relative inline-block text-left mr-4 no-drag">
+                    <button
+                      onClick={() => setAiOpen(!aiOpen)}
+                      className="flex items-center gap-2 text-xs font-black uppercase tracking-widest px-4 py-3 rounded-2xl bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-all border border-border/30"
+                      title="Ask the configured text model to rewrite, summarize or continue this note"
+                    >
+                      <Sparkles className="w-4 h-4" /> AI
+                    </button>
+                    {aiOpen && (
+                      <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-card border border-border/50 shadow-2xl p-4 z-50 animate-in fade-in zoom-in-95">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-2">
+                          AI Assist · appends result to note
+                        </p>
+                        <textarea
+                          autoFocus
+                          rows={3}
+                          className="w-full bg-muted/40 border border-border/50 rounded-xl p-3 text-xs outline-none focus:border-primary/50 resize-none"
+                          placeholder="e.g. Summarize this note in 5 bullets / Continue writing / Translate to English"
+                          value={aiPrompt}
+                          onChange={(e) => setAiPrompt(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) runAiAssist()
+                            if (e.key === 'Escape') setAiOpen(false)
+                          }}
+                          disabled={aiBusy}
+                        />
+                        {aiError && (
+                          <p className="text-[10px] text-red-500 mt-2 break-all">{aiError}</p>
+                        )}
+                        <div className="flex justify-end gap-2 mt-3">
+                          <button
+                            onClick={() => setAiOpen(false)}
+                            className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+                            disabled={aiBusy}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={runAiAssist}
+                            disabled={aiBusy || !aiPrompt.trim()}
+                            className="flex items-center gap-2 px-4 py-1.5 bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-wider rounded-xl disabled:opacity-50"
+                          >
+                            {aiBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                            {aiBusy ? 'Thinking…' : 'Run'}
+                          </button>
+                        </div>
+                        <p className="text-[9px] text-muted-foreground/60 mt-2">
+                          Uses Settings → AI Models → General Intelligence. Configure it in the Flow window.
+                        </p>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Export Menu */}
                   <div className="relative inline-block text-left mr-4 no-drag">
