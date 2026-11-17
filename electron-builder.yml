@@ -11,7 +11,10 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
-  - node_modules/@marp-team/**
+  # Marp CLI is spawned with ELECTRON_RUN_AS_NODE (plain Node), which cannot
+  # read asar archives — and its deps (puppeteer-core, marpit, …) are hoisted
+  # to the top level. Unpack the whole production node_modules tree.
+  - node_modules/**
 win:
   executableName: omni-electron
   forceCodeSigning: false
@@ -39,11 +42,12 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: electronjs.org
+  maintainer: cacinie@gmail.com
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates
+# No auto-updater is wired up (no electron-updater dependency / code). The old
+# generic publish pointed at https://example.com/auto-updates and could only
+# produce failing update checks. Distribute via GitHub Releases; re-add a
+# publish config together with real updater code when that lands.
