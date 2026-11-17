@@ -34,6 +34,40 @@ function Lens(): React.JSX.Element {
   }))
   const [isDragging, setIsDragging] = useState(false)
   const dragOffset = useRef({ x: 0, y: 0 })
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  // Narrow Lens windows get an icon-only toolbar so every control (including
+  // Close) stays inside the viewport (#54).
+  const [compact, setCompact] = useState(() => window.innerWidth < 700)
+
+  const clampToViewport = useCallback((pos: { x: number; y: number }) => {
+    const el = toolbarRef.current
+    const w = el?.offsetWidth ?? 500
+    const h = el?.offsetHeight ?? 60
+    const maxX = Math.max(8, window.innerWidth - w - 8)
+    const maxY = Math.max(8, window.innerHeight - h - 8)
+    return {
+      x: Math.min(Math.max(pos.x, 8), maxX),
+      y: Math.min(Math.max(pos.y, 8), maxY)
+    }
+  }, [])
+
+  // Keep the toolbar reachable: the ResizeObserver fires on mount and whenever
+  // compact mode changes the toolbar width; window resize re-clamps too.
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setPosition((p) => clampToViewport(p)))
+    ro.observe(el)
+    const onResize = (): void => {
+      setCompact(window.innerWidth < 700)
+      setPosition((p) => clampToViewport(p))
+    }
+    window.addEventListener('resize', onResize)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', onResize)
+    }
+  }, [clampToViewport])
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -66,10 +100,12 @@ function Lens(): React.JSX.Element {
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
       if (isDragging) {
-        setPosition({
-          x: e.clientX - dragOffset.current.x,
-          y: e.clientY - dragOffset.current.y
-        })
+        setPosition(
+          clampToViewport({
+            x: e.clientX - dragOffset.current.x,
+            y: e.clientY - dragOffset.current.y
+          })
+        )
       }
     }
     const handleUp = () => setIsDragging(false)
@@ -81,7 +117,7 @@ function Lens(): React.JSX.Element {
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)
     }
-  }, [isDragging])
+  }, [isDragging, clampToViewport])
 
   const startDrag = (e: React.MouseEvent) => {
     // Only drag if clicking the container background, not buttons
@@ -487,8 +523,10 @@ function Lens(): React.JSX.Element {
 
       {/* Draggable Toolbar */}
       <div
+        ref={toolbarRef}
         className={cn(
-          'fixed z-[60] flex items-center gap-4 p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20',
+          'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20',
+          compact ? 'gap-2' : 'gap-4',
           isDragging
             ? 'shadow-none opacity-90 scale-[1.01]'
             : 'hover:shadow-primary/10 hover:ring-primary/30',
@@ -503,7 +541,8 @@ function Lens(): React.JSX.Element {
             <button
               onClick={() => switchMode('fullscreen')}
               className={cn(
-                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                'py-2 rounded-lg flex items-center gap-2 transition-all',
+                compact ? 'px-2' : 'px-3',
                 captureMode === 'fullscreen'
                   ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -511,28 +550,36 @@ function Lens(): React.JSX.Element {
               title="Record Full Screen"
             >
               <Scan className="w-4 h-4" />
-              <span className="text-[10px] font-bold uppercase tracking-wide">Screen</span>
+              {!compact && (
+                <span className="text-[10px] font-bold uppercase tracking-wide">Screen</span>
+              )}
             </button>
             <button
               onClick={beginAreaSelect}
               className={cn(
-                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                'py-2 rounded-lg flex items-center gap-2 transition-all',
+                compact ? 'px-2' : 'px-3',
                 captureMode === 'area'
                   ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               )}
-              title="Record Selected Area"
+              title={`Record Selected Area${selection ? ` (${Math.round(selection.width)}×${Math.round(selection.height)})` : ''}`}
             >
               <Crop className="w-4 h-4" />
-              <span className="text-[10px] font-bold uppercase tracking-wide">
-                Area
-                {selection ? ` ${Math.round(selection.width)}×${Math.round(selection.height)}` : ''}
-              </span>
+              {!compact && (
+                <span className="text-[10px] font-bold uppercase tracking-wide">
+                  Area
+                  {selection
+                    ? ` ${Math.round(selection.width)}×${Math.round(selection.height)}`
+                    : ''}
+                </span>
+              )}
             </button>
             <button
               onClick={() => switchMode('app')}
               className={cn(
-                'px-3 py-2 rounded-lg flex items-center gap-2 transition-all',
+                'py-2 rounded-lg flex items-center gap-2 transition-all',
+                compact ? 'px-2' : 'px-3',
                 captureMode === 'app'
                   ? 'bg-background text-primary shadow-sm ring-1 ring-border/20'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -540,7 +587,9 @@ function Lens(): React.JSX.Element {
               title="Record Specific Window"
             >
               <Layers className="w-4 h-4" />
-              <span className="text-[10px] font-bold uppercase tracking-wide">Window</span>
+              {!compact && (
+                <span className="text-[10px] font-bold uppercase tracking-wide">Window</span>
+              )}
             </button>
           </div>
         )}
@@ -556,7 +605,8 @@ function Lens(): React.JSX.Element {
             !recording
           }
           className={cn(
-            'h-10 pl-3 pr-4 rounded-xl flex items-center gap-2 font-black uppercase text-xs tracking-wider shadow-lg transition-all active:scale-95',
+            'h-10 rounded-xl flex items-center gap-2 font-black uppercase text-xs tracking-wider shadow-lg transition-all active:scale-95',
+            compact ? 'pl-2 pr-3' : 'pl-3 pr-4',
             recording
               ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse'
               : 'bg-primary hover:bg-primary/90 text-primary-foreground',

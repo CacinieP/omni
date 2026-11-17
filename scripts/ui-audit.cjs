@@ -74,6 +74,14 @@ const AUDIT_FN = () => {
       const s = style(p)
       if (/(auto|scroll|hidden)/.test(s.overflowY) || /(auto|scroll|hidden)/.test(s.overflowX)) {
         const pr = p.getBoundingClientRect()
+        // Viewport-sized wrappers (h-screen w-screen overflow-hidden, body)
+        // clip at the WINDOW edge: elements beyond them are genuinely
+        // off-viewport, not "scrolled out of a panel". Only ancestors smaller
+        // than the viewport (real scroll panels) get the guard (#54).
+        if (pr.width >= vw - 2 && pr.height >= vh - 2) {
+          p = p.parentElement
+          continue
+        }
         if (cx < pr.left || cx > pr.right || cy < pr.top || cy > pr.bottom) return true
       }
       p = p.parentElement
@@ -126,16 +134,16 @@ const AUDIT_FN = () => {
     if (!visible(el) || parseFloat(s.opacity) < 0.05 || centerClipped(el)) continue
     if (s.pointerEvents === 'none' && el.tagName !== 'DIV') continue
     const r = el.getBoundingClientRect()
-    // only flag leaf-ish controls or small panels, not full-screen scrims
+    // Skip only true full-screen scrims (>=95% of BOTH dimensions). A wide
+    // but short toolbar overflowing the window is a real defect (#54) — the
+    // old width-AND-height heuristic let it through.
     const isControl = ['BUTTON', 'INPUT', 'SELECT'].includes(el.tagName)
+    const isFullscreenScrim = r.width >= vw * 0.95 && r.height >= vh * 0.95
     const overR = r.right > vw + 2
     const overB = r.bottom > vh + 2
     const overL = r.left < -2
     const overT = r.top < -2
-    if (
-      (overR || overB || overL || overT) &&
-      (isControl || (r.width < vw * 0.95 && r.height < vh * 0.95))
-    ) {
+    if ((overR || overB || overL || overT) && (isControl || !isFullscreenScrim)) {
       findings.push({
         kind: 'viewport-overflow',
         detail: `${desc(el)} rect=[${[r.left, r.top, r.right, r.bottom].map(Math.round)}] vw=${vw} vh=${vh}`,
