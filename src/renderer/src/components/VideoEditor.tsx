@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useMemo } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import Image from '@tiptap/extension-image'
 import {
   ImageIcon,
   Clock,
@@ -11,7 +12,6 @@ import {
   Maximize,
   Zap,
   Loader2,
-  Mic,
   AlertCircle,
   Sparkles,
   History,
@@ -62,11 +62,13 @@ export function VideoEditor({
   const [aiNotice, setAiNotice] = useState<string | null>(null)
   const [duration, setDuration] = useState(0)
 
-  const videoName = videoPath.split('/').pop()?.split('.')[0] || 'Unknown'
+  const videoName = videoPath.split('/').pop()?.replace(/\.[^/.]+$/, '') || 'Unknown'
   const assetFolder = `Assets/${videoName}`
 
   const editor = useEditor({
-    extensions: [StarterKit],
+    // Image extension: snapshots inserted as <img> must survive the schema,
+    // otherwise saving silently drops every captured frame.
+    extensions: [StarterKit, Image.configure({ allowBase64: false })],
     content: initialContent,
     editorProps: {
       ...markdownPasteHandler(),
@@ -248,21 +250,6 @@ export function VideoEditor({
     }
   }
 
-  const runTranscription = async () => {
-    setAsrLoading(true)
-    try {
-      const result = await window.api.aiAsrTranscribe(videoPath)
-      if (result && editor) {
-        const md = `> **INTELLIGENT TRANSCRIPT**\n>\n${result.split('\n').map((l) => '> ' + l).join('\n')}\n`
-        editor.commands.insertContent(await markdownToHtml(md))
-      }
-    } catch (e: any) {
-      setAiNotice(`Transcription failed: ${e.message}`)
-    } finally {
-      setAsrLoading(false)
-    }
-  }
-
   const takeScreenshot = async () => {
     if (!videoRef.current) return
     const video = videoRef.current
@@ -336,6 +323,16 @@ export function VideoEditor({
     if (videoRef.current) videoRef.current.playbackRate = rate
   }
 
+  // Single save path with visible failure: a rejected write must not vanish.
+  const saveNote = async (html: string) => {
+    try {
+      await onSave(html)
+      setAiNotice(null)
+    } catch (e: any) {
+      setAiNotice(`Save failed: ${e?.message || 'unknown error'} — content kept in editor, retry with the save button.`)
+    }
+  }
+
   const handleTranscribe = async () => {
     setAsrLoading(true)
     try {
@@ -348,7 +345,7 @@ export function VideoEditor({
           <blockquote>${text}</blockquote>
           <hr />
         `)
-        onSave(editor.getHTML())
+        await saveNote(editor.getHTML())
       }
     } catch (e: any) {
       setAiNotice(`Transcription failed: ${e.message}`)
@@ -540,7 +537,7 @@ export function VideoEditor({
 
           <div className="flex items-center gap-3 no-drag">
             <button
-              onClick={() => onSave(editor?.getHTML() || '')}
+              onClick={() => saveNote(editor?.getHTML() || '')}
               className="p-3 rounded-2xl bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground transition-all active:scale-90 shadow-lg shadow-primary/5"
               title="Save Media Insight"
             >
@@ -655,25 +652,6 @@ export function VideoEditor({
           >
             <ImageIcon className="w-4 h-4" />
             <span>{snapshotMode === 'area' ? 'Precision' : 'Snapshot'}</span>
-          </button>
-
-          <button
-            onClick={runTranscription}
-            disabled={asrLoading}
-            className={cn(
-              'flex items-center gap-2 px-4 py-2.5 rounded-2xl border transition-all text-[10px] font-black uppercase tracking-widest',
-              asrLoading
-                ? 'bg-muted border-primary/50 text-primary animate-pulse'
-                : 'bg-card border-border/50 hover:border-primary/50 text-muted-foreground hover:text-primary'
-            )}
-            title="AI Transcription Sync"
-          >
-            {asrLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Mic className="w-4 h-4" />
-            )}
-            <span>AI Audio</span>
           </button>
         </div>
 
