@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { Editor } from '@tiptap/react'
 import {
   ArrowDown,
@@ -32,24 +32,16 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
   const [isRegex, setIsRegex] = useState(false)
 
   // State
-  const [results, setResults] = useState<SearchResult[]>([])
   const [currentIndex, setCurrentIndex] = useState(-1)
 
-
-  // robust implementation using search-query style approach
-  useEffect(() => {
-    if (!editor || !searchTerm) {
-      setResults([])
-      setCurrentIndex(-1)
-      return
-    }
-
+  // Results are derived from the document + query, not synced via an effect
+  // (avoids cascading renders and the set-state-in-effect pitfall).
+  const results = useMemo<SearchResult[]>(() => {
+    if (!editor || !searchTerm) return []
     try {
-      // Basic Search
       const { doc } = editor.state
       const matches: SearchResult[] = []
 
-      // Construct Regex
       const flags = caseSensitive ? 'g' : 'gi'
       let pattern = searchTerm
       if (!isRegex) {
@@ -63,6 +55,12 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
           const text = node.text || ''
           let match
           while ((match = regex.exec(text)) !== null) {
+            // Zero-length matches (e.g. "a*") must advance manually or the
+            // loop never terminates.
+            if (match[0].length === 0) {
+              regex.lastIndex++
+              continue
+            }
             matches.push({
               from: pos + match.index,
               to: pos + match.index + match[0].length
@@ -71,17 +69,18 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
         }
       })
 
-      setResults(matches)
-      if (matches.length > 0) {
-        setCurrentIndex(0) // jump to first
-      } else {
-        setCurrentIndex(-1)
-      }
+      return matches
     } catch (e) {
       console.warn('Search Error', e)
-      setResults([])
+      return []
     }
-  }, [editor, searchTerm, caseSensitive, wholeWord, isRegex, editor?.state.doc.content]) // Re-run on doc change
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- doc.content identity tracks edits
+  }, [editor, searchTerm, caseSensitive, wholeWord, isRegex, editor?.state.doc.content])
+
+  // Clamp at render instead of resetting via effect: after a query/doc change
+  // the stored index may be out of range.
+  const safeIndex =
+    results.length === 0 ? -1 : Math.min(Math.max(currentIndex, 0), results.length - 1)
 
   const jumpTo = (index: number) => {
     if (!editor || results.length === 0) return
@@ -93,12 +92,12 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
     editor.commands.scrollIntoView()
   }
 
-  const next = () => jumpTo(currentIndex + 1)
-  const prev = () => jumpTo(currentIndex - 1)
+  const next = () => jumpTo(safeIndex + 1)
+  const prev = () => jumpTo(safeIndex - 1)
 
   const replace = () => {
-    if (!editor || currentIndex === -1) return
-    const match = results[currentIndex]
+    if (!editor || safeIndex === -1) return
+    const match = results[safeIndex]
     editor.commands.insertContentAt({ from: match.from, to: match.to }, replaceTerm)
     // Selection will update automatically, causing re-search
   }
@@ -210,7 +209,7 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
       <div className="flex justify-between items-center text-xs text-zinc-500">
         <div className="flex items-center gap-2">
           <span className={results.length > 0 ? 'text-zinc-300' : ''}>
-            {results.length === 0 ? 'No results' : `${currentIndex + 1} of ${results.length}`}
+            {results.length === 0 ? 'No results' : `${safeIndex + 1} of ${results.length}`}
           </span>
         </div>
 

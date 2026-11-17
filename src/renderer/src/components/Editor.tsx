@@ -132,7 +132,7 @@ function Editor(): React.JSX.Element {
 
   const handleImport = async () => {
     const res = await window.api.importFile('Notes')
-    if (res.imported > 0) loadFiles()
+    if (res && res.imported > 0) loadFiles()
   }
 
   const handleAddTag = async (path: string) => {

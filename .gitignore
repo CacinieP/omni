@@ -3,4 +3,9 @@ dist
 out
 .DS_Store
 .eslintcache
-*.log*
+*.log
+*.log.*
+# tool output dumps must never be committed (8 stale ones were, see issue #5)
+lint_*.txt
+ts_errors.txt
+typecheck_*.txt

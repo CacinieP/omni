@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
+import { clampTimerMinutes } from '../lib/timer'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -88,7 +89,7 @@ function Flow(): React.JSX.Element {
   useEffect(() => {
     const loadSettings = async () => {
       const pSettings = await window.api.pomodoroGetSettings()
-      if (pSettings) setPomodoroSettings(pSettings)
+      if (pSettings) setPomodoroSettings({ ...pSettings, focusGoal: pSettings.focusGoal ?? 120 })
       const aSettings = await window.api.aiGetSettings()
       if (aSettings) setAiSettings(aSettings)
       const top = await window.api.windowIsTopmost()
@@ -393,8 +394,7 @@ function Flow(): React.JSX.Element {
   const startCustomTimer = () => {
     // Clearing the input yields NaN/0 — never start a NaN timer; clamp to a
     // sane 1..600 minute range with a 25 minute default.
-    const raw = Math.round(timerSetup.duration)
-    const minutes = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 600) : 25
+    const minutes = clampTimerMinutes(timerSetup.duration)
     setTimer(minutes * 60)
     setIsTimerRunning(true)
     setStartTime(Date.now())
@@ -642,7 +642,7 @@ function Flow(): React.JSX.Element {
             <button
               onClick={async () => {
                 const res = await window.api.importFile('Library')
-                if (res.imported > 0) await fetchAllFiles()
+                if (res && res.imported > 0) await fetchAllFiles()
               }}
               className="p-2 bg-primary/10 text-primary rounded-xl hover:bg-primary hover:text-white transition-all no-drag active:scale-95"
               title="Import to Vault"

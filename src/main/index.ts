@@ -14,14 +14,14 @@ import {
   nativeImage,
   screen
 } from 'electron'
-import { join, relative, isAbsolute, dirname, basename, extname } from 'path'
+import { join, isAbsolute, dirname, basename, extname } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import trayTemplate from '../../resources/trayTemplate.png?asset'
 import trayColor from '../../resources/tray.png?asset'
 import fs from 'node:fs/promises'
-import fsSync, { realpathSync } from 'node:fs'
+import fsSync from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 // import { chromium } from 'playwright' // Removed
@@ -33,6 +33,8 @@ import { Readability } from '@mozilla/readability'
 
 import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
+import { validatePath as validatePathOf } from './services/paths'
+import { normalizeApiBase } from './services/apiBase'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -104,43 +106,8 @@ async function ensureVaultDirs(): Promise<void> {
   await Promise.all(VAULT_DIRS.map((d) => fs.mkdir(join(OMNI_ROOT, d), { recursive: true })))
 }
 
-function isInsideRoot(fullPath: string): boolean {
-  const rel = relative(OMNI_ROOT, fullPath)
-  if (!(rel.startsWith('..') || isAbsolute(rel))) return true
-  // OMNI_ROOT itself may be reached through a symlink; compare against its
-  // resolved form before rejecting.
-  try {
-    const relReal = relative(realpathSync(OMNI_ROOT), fullPath)
-    return !(relReal.startsWith('..') || isAbsolute(relReal))
-  } catch {
-    return false
-  }
-}
-
 function validatePath(targetPath: string): string {
-  const fullPath = join(OMNI_ROOT, targetPath)
-  if (!isInsideRoot(fullPath)) {
-    throw new Error('Access Denied: Path traversal detected')
-  }
-  // Resolve symlinks on the deepest existing ancestor so a link inside the
-  // vault cannot reach files outside of it.
-  let current = fullPath
-  const missing: string[] = []
-  for (;;) {
-    try {
-      const resolved = join(realpathSync(current), ...missing)
-      if (!isInsideRoot(resolved)) {
-        throw new Error('Access Denied: Path traversal detected')
-      }
-      return resolved
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      missing.unshift(basename(current))
-      const parent = dirname(current)
-      if (parent === current) return fullPath
-      current = parent
-    }
-  }
+  return validatePathOf(OMNI_ROOT, targetPath)
 }
 
 function createSplashWindow(): BrowserWindow {
@@ -447,8 +414,9 @@ app.whenReady().then(async () => {
   tray.setContextMenu(contextMenu)
   tray.on('double-click', toggleFlowWindow)
 
-  // Shortcuts
-  globalShortcut.register('Alt+Space', toggleFlowWindow)
+  // Shortcuts — Alt+Space collides with the full/half-width toggle of most
+  // Chinese IMEs, so the Flow toggle lives on Cmd/Ctrl+Shift+Space instead.
+  globalShortcut.register('CommandOrControl+Shift+Space', toggleFlowWindow)
 
   // IPC Handlers
   ipcMain.on('window:open-editor', () => {
@@ -579,16 +547,6 @@ app.whenReady().then(async () => {
   })
 
   // --- Pomodoro Summary Scheduler ---
-
-  // OpenAI-compatible base: users paste hosts with or without the version
-  // segment and sometimes the full /chat/completions path; normalize so
-  // {base}/chat/completions and {base}/models are always well-formed.
-  function normalizeApiBase(raw: string): string {
-    return raw
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\/chat\/completions$/i, '')
-  }
 
   async function getSettings() {
     const defaults = {
