@@ -33,6 +33,7 @@ import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
 import { validatePath as validatePathOf } from './services/paths'
 import { normalizeApiBase } from './services/apiBase'
+import { mergeAiSettings } from './services/aiSettings'
 import { clampLensBounds, lensInitialBounds } from './services/lensBounds'
 
 let flowWindow: BrowserWindow | null = null
@@ -719,18 +720,14 @@ app.whenReady().then(async () => {
     const incoming = JSON.parse(JSON.stringify(newSettings ?? {}))
     for (const section of ['vlm', 'text'] as const) {
       const data = incoming[section]
-      if (!data) continue
       // Non-empty key writes to the encrypted store; empty string = keep current
-      if (typeof data.apiKey === 'string' && data.apiKey !== '') {
+      if (data && typeof data.apiKey === 'string' && data.apiKey !== '') {
         await secretStore.setKey(section, data.apiKey)
       }
-      // Secrets and derived display fields never land in the vault file
-      delete data.apiKey
-      delete data.hasKey
-      delete data.keyHint
     }
-    if (incoming.asr) delete incoming.asr.localModelPath
-    settings.ai = { ...settings.ai, ...incoming }
+    // Strip secrets/derived fields and deep-merge so a partial update (e.g.
+    // saving only the API key) never wipes a section's other fields.
+    settings.ai = mergeAiSettings(settings.ai, incoming)
     await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
   })
