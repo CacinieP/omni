@@ -25,6 +25,7 @@ import {
   Box
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -81,6 +82,8 @@ function Flow(): React.JSX.Element {
     { name: string; path: string; type: 'note' | 'video' | 'image' }[]
   >([])
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
+  // Inline rename (window.prompt is unsupported in Electron renderers).
+  const [renaming, setRenaming] = useState<{ path: string; newName: string } | null>(null)
 
   useEffect(() => {
     const loadSettings = async () => {
@@ -92,6 +95,8 @@ function Flow(): React.JSX.Element {
       setIsTopmost(top)
       const tags = await window.api.tagsGet()
       setTagsMap(tags)
+      const root = await window.api.appGetRoot()
+      setAppRoot(root)
     }
     loadSettings()
   }, [])
@@ -282,9 +287,12 @@ function Flow(): React.JSX.Element {
     const today = new Date().toISOString().split('T')[0]
     const todayHistory = history.find((h) => h.day === today)
     const minutes = todayHistory
-      ? todayHistory.sessions.reduce((acc, s) => acc + parseInt(s.duration.replace('m', '') || '0'), 0)
+      ? todayHistory.sessions.reduce((acc, s) => {
+          const n = parseInt(String(s.duration).replace('m', ''), 10)
+          return acc + (Number.isFinite(n) ? n : 0)
+        }, 0)
       : 0
-    const goal = pomodoroSettings.focusGoal || 120
+    const goal = pomodoroSettings.focusGoal > 0 ? pomodoroSettings.focusGoal : 120
     const efficiency = Math.min(Math.round((minutes / goal) * 100), 100)
     return { minutes, efficiency }
   }, [history, pomodoroSettings.focusGoal])
@@ -383,10 +391,14 @@ function Flow(): React.JSX.Element {
   }
 
   const startCustomTimer = () => {
-    setTimer(timerSetup.duration * 60)
+    // Clearing the input yields NaN/0 — never start a NaN timer; clamp to a
+    // sane 1..600 minute range with a 25 minute default.
+    const raw = Math.round(timerSetup.duration)
+    const minutes = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 600) : 25
+    setTimer(minutes * 60)
     setIsTimerRunning(true)
     setStartTime(Date.now())
-    setTimerSetup({ ...timerSetup, show: false })
+    setTimerSetup({ ...timerSetup, duration: minutes, show: false })
   }
 
   const formatTime = (seconds: number) => {
@@ -403,12 +415,34 @@ function Flow(): React.JSX.Element {
   const openEditor = () => window.api.openEditor()
   const openVault = () => window.api.openVault()
 
-  const handleRename = async (path: string) => {
-    const newName = prompt('Enter new name:', path.split('/').pop()?.split('.')[0] || '')
-    if (newName) {
-      await window.api.renameFile(path, newName)
-      await fetchAllFiles() // Refresh search results
+  const handleRename = (path: string) => {
+    const fileName = path.split('/').pop() || ''
+    setRenaming({ path, newName: nameWithoutExtension(fileName) })
+  }
+
+  const submitRename = async () => {
+    if (!renaming) return
+    const trimmed = renaming.newName.trim()
+    const oldName = renaming.path.split('/').pop() || ''
+    if (!trimmed || trimmed === nameWithoutExtension(oldName)) {
+      setRenaming(null)
+      return
     }
+    const newPath = buildRenamePath(renaming.path, trimmed)
+    try {
+      await window.api.renameFile(renaming.path, newPath)
+      // Migrate tags to the new path
+      if (tagsMap[renaming.path]) {
+        const newMap = { ...tagsMap, [newPath]: tagsMap[renaming.path] }
+        delete newMap[renaming.path]
+        setTagsMap(newMap)
+        await window.api.tagsUpdate(newMap)
+      }
+      await fetchAllFiles()
+    } catch (e: any) {
+      alert(`Rename failed: ${e?.message || e}`)
+    }
+    setRenaming(null)
   }
 
   const handleDelete = async (path: string) => {
@@ -641,6 +675,29 @@ function Flow(): React.JSX.Element {
                     key={result.path}
                     className="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-muted/50 transition-all text-left group border border-transparent hover:border-border/30 pr-2"
                   >
+                    {renaming?.path === result.path ? (
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                          <Edit className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <input
+                            autoFocus
+                            className="w-full bg-background border border-primary/50 rounded-lg px-2 py-1 text-sm font-bold outline-none"
+                            value={renaming.newName}
+                            onChange={(e) => setRenaming({ ...renaming, newName: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') submitRename()
+                              if (e.key === 'Escape') setRenaming(null)
+                            }}
+                            onBlur={submitRename}
+                          />
+                          <div className="text-[10px] text-muted-foreground truncate opacity-50 mt-0.5">
+                            {result.path} · Enter to save, Esc to cancel
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
                     <button
                       onClick={() => {
                         if (result.type === 'note') {
@@ -674,6 +731,7 @@ function Flow(): React.JSX.Element {
                         </div>
                       </div>
                     </button>
+                    )}
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={() => handleRename(result.path)}
@@ -851,6 +909,37 @@ function Flow(): React.JSX.Element {
                         onChange={(e) => saveSettings({ focusGoal: parseInt(e.target.value) || 0 })}
                       />
                     </div>
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Weekly Review Time
+                      </label>
+                      <input
+                        type="time"
+                        title="Select time for the weekly focus review"
+                        className="bg-input border border-border rounded px-3 py-2 text-sm w-full outline-none focus:border-primary/50"
+                        value={pomodoroSettings.weeklyTime}
+                        onChange={(e) => saveSettings({ weeklyTime: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-4">
+                      <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
+                        Weekly Review Day
+                      </label>
+                      <select
+                        title="Day of week for the weekly review notification"
+                        className="bg-input border border-border rounded px-3 py-2 text-sm w-full outline-none focus:border-primary/50"
+                        value={pomodoroSettings.weeklyDay}
+                        onChange={(e) => saveSettings({ weeklyDay: parseInt(e.target.value, 10) })}
+                      >
+                        {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(
+                          (d, i) => (
+                            <option key={d} value={i}>
+                              {d}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
                   </div>
                 ) : activeTab === 'storage' ? (
                   <div className="space-y-6 animate-in fade-in">
@@ -862,18 +951,29 @@ function Flow(): React.JSX.Element {
                         {appRoot || 'Loading...'}
                       </div>
                       <p className="text-[10px] text-muted-foreground">
-                        This is where your MyDigitalLife library and notes are stored. Moving this will update the monitored location.
-                        Existing files should be moved manually if desired.
+                        This is where your MyDigitalLife library and notes are stored.
                       </p>
                       <button
                         onClick={async () => {
-                          const newRoot = await window.api.appPickRoot()
-                          if (newRoot) setAppRoot(newRoot)
+                          const picked = await window.api.appPickRoot()
+                          if (!picked) return
+                          try {
+                            const applied = await window.api.appSetRoot(picked)
+                            setAppRoot(applied)
+                            setTagsMap(await window.api.tagsGet())
+                            await fetchAllFiles()
+                          } catch (e: any) {
+                            alert(`Could not switch data directory: ${e?.message || e}`)
+                          }
                         }}
                         className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded hover:bg-primary/90 transition-colors"
                       >
                         Change Location
                       </button>
+                      <p className="text-[10px] text-muted-foreground">
+                        The change is saved to AppConfig.json and applies immediately and after restart.
+                        Existing files are not moved automatically — copy them over if you want to keep them.
+                      </p>
                     </div>
                   </div>
                 ) : activeTab === 'lens' ? (
@@ -1166,9 +1266,23 @@ function Flow(): React.JSX.Element {
                         <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Duration (Minutes)</label>
                         <input
                           type="number"
+                          min={1}
+                          max={600}
                           className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
-                          value={timerSetup.duration}
-                          onChange={(e) => setTimerSetup({ ...timerSetup, duration: parseInt(e.target.value) })}
+                          value={Number.isFinite(timerSetup.duration) && timerSetup.duration > 0 ? timerSetup.duration : ''}
+                          onChange={(e) => {
+                            const n = parseInt(e.target.value, 10)
+                            setTimerSetup({ ...timerSetup, duration: Number.isFinite(n) ? n : 0 })
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Tags (comma separated)</label>
+                        <input
+                          className="w-full bg-muted/50 border border-border/50 rounded-xl px-4 py-3 text-sm outline-none focus:border-primary/50 transition-all"
+                          placeholder="deep-work, study"
+                          value={timerSetup.tags}
+                          onChange={(e) => setTimerSetup({ ...timerSetup, tags: e.target.value })}
                         />
                       </div>
                       <div className="flex gap-4 pt-4">

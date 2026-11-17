@@ -46,6 +46,7 @@ const api = {
   tagsUpdate: (mapping: any) => ipcRenderer.invoke('tags:update', mapping),
   appGetRoot: () => ipcRenderer.invoke('app:get-root'),
   appPickRoot: () => ipcRenderer.invoke('app:pick-root'),
+  appSetRoot: (newRoot: string) => ipcRenderer.invoke('app:set-root', newRoot) as Promise<string>,
   exportPptx: (params: { content: string; suggestedName: string }) =>
     ipcRenderer.invoke('export:pptx', params),
   exportDocx: (params: { content: string; suggestedName: string }) =>

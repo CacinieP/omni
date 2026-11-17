@@ -95,6 +95,14 @@ const scheduleTagsSave = () => {
 const getLibraryPath = () => join(OMNI_ROOT, 'Library')
 const getNotesPath = () => join(OMNI_ROOT, 'Notes')
 
+// The vault layout is created on startup and on every root change so a fresh
+// install (or a moved root) never hits ENOENT on Tags.json / Logs writes.
+const VAULT_DIRS = ['Notes', 'Library', 'Inbox', 'Logs', 'Assets']
+async function ensureVaultDirs(): Promise<void> {
+  await fs.mkdir(OMNI_ROOT, { recursive: true })
+  await Promise.all(VAULT_DIRS.map((d) => fs.mkdir(join(OMNI_ROOT, d), { recursive: true })))
+}
+
 function isInsideRoot(fullPath: string): boolean {
   const rel = relative(OMNI_ROOT, fullPath)
   if (!(rel.startsWith('..') || isAbsolute(rel))) return true
@@ -341,8 +349,14 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.omni.app')
+
+  try {
+    await ensureVaultDirs()
+  } catch (e) {
+    console.error('Failed to initialize vault directories', e)
+  }
 
   // Dev builds run from the stock Electron bundle, so the Dock would show the
   // default atom logo; mirror the packaged-app artwork at runtime. (A packaged
@@ -1154,6 +1168,34 @@ app.whenReady().then(() => {
     })
     if (canceled || filePaths.length === 0) return false
     return filePaths[0]
+  })
+
+  // Actually switch the data root: validate, probe writability, persist to
+  // AppConfig.json (read on next launch), reset caches, recreate the layout.
+  // Previously the picker only setState'd in the renderer and nothing survived
+  // a restart.
+  ipcMain.handle('app:set-root', async (_, newRoot: string) => {
+    if (typeof newRoot !== 'string' || !isAbsolute(newRoot)) {
+      throw new Error('Data root must be an absolute path')
+    }
+    if (newRoot === '/' || newRoot === dirname(newRoot)) {
+      throw new Error('Refusing to use a filesystem root as the data directory')
+    }
+    await fs.mkdir(newRoot, { recursive: true })
+    const probe = join(newRoot, `.omni-write-test-${Date.now()}`)
+    try {
+      await fs.writeFile(probe, 'ok')
+    } catch {
+      throw new Error(`Directory is not writable: ${newRoot}`)
+    } finally {
+      await fs.unlink(probe).catch(() => {})
+    }
+    OMNI_ROOT = newRoot
+    tagsCache = null
+    await ensureVaultDirs()
+    await fs.mkdir(USER_DATA, { recursive: true })
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({ rootPath: newRoot }, null, 2))
+    return OMNI_ROOT
   })
 
   ipcMain.handle('fs:export-file', async (event, sourcePath: string) => {

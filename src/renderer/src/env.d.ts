@@ -36,6 +36,7 @@ declare global {
       importFile: (targetDir: 'Library' | 'Notes') => Promise<{ imported: number; names: string[] }>
       appGetRoot: () => Promise<string>
       appPickRoot: () => Promise<string | false>
+      appSetRoot: (newRoot: string) => Promise<string>
       exportPptx: (params: { content: string; suggestedName: string }) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>
       exportDocx: (params: { content: string; suggestedName: string }) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>
       exportFile: (path: string) => Promise<boolean>
