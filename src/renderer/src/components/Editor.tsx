@@ -585,7 +585,7 @@ function Editor(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-4 pt-0 custom-scrollbar space-y-1 no-drag">
+        <div className="flex-1 min-h-0 overflow-auto p-4 pt-0 custom-scrollbar space-y-1 no-drag">
           {filteredFiles.map((file) => (
             <div key={file.path}>
               {renaming?.path === file.path ? (
@@ -902,7 +902,7 @@ function Editor(): React.JSX.Element {
               </div>
 
               {viewMode === 'text' ? (
-                <div className="flex-1 overflow-auto p-12 custom-scrollbar relative animate-in fade-in duration-500 no-drag">
+                <div className="flex-1 min-h-0 overflow-auto p-12 custom-scrollbar relative animate-in fade-in duration-500 no-drag">
                   {showFindReplace && (
                     <FindReplace editor={editor} onClose={() => setShowFindReplace(false)} />
                   )}

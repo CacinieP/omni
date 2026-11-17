@@ -542,7 +542,7 @@ function Flow(): React.JSX.Element {
           </div>
 
           {/* Quick Access in Sidebar */}
-          <div className="p-4 space-y-2 no-drag flex-1 overflow-auto custom-scrollbar">
+          <div className="p-4 space-y-2 no-drag flex-1 min-h-0 overflow-auto custom-scrollbar">
             <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4 px-2">
               Core Systems
             </div>
@@ -1281,7 +1281,7 @@ function Flow(): React.JSX.Element {
             )}
 
             {/* Content Area */}
-            <div className="flex-1 overflow-auto custom-scrollbar p-6 space-y-3">
+            <div className="flex-1 min-h-0 overflow-auto custom-scrollbar p-6 space-y-3">
               {/* Focus Card */}
               <div
                 className={cn(
