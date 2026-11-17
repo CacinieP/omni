@@ -190,7 +190,42 @@ function Flow(): React.JSX.Element {
       [section]: { ...(aiSettings[section] as any), ...updates }
     }
     setAiSettings(newSettings)
-    await window.api.aiUpdateSettings(newSettings)
+    // Secrets and derived display fields are write-only / main-owned; never
+    // echo them back. A stale apiKey lingering in state once resurrected a
+    // key the user had just cleared.
+    const payload = JSON.parse(JSON.stringify(newSettings))
+    for (const s of ['vlm', 'text'] as const) {
+      if (payload[s]) {
+        delete payload[s].apiKey
+        delete payload[s].hasKey
+        delete payload[s].keyHint
+      }
+    }
+    await window.api.aiUpdateSettings(payload)
+  }
+
+  // Persist the write-only API key on blur (not per keystroke), then refresh
+  // just the saved-state flags so the "Saved ****" hint + Clear button appear
+  // immediately without clobbering other in-progress edits.
+  const saveApiKey = async (section: 'vlm' | 'text') => {
+    const key = keyDrafts[section]
+    if (!key) return
+    await window.api.aiUpdateSettings({ [section]: { apiKey: key } })
+    const fresh = await window.api.aiGetSettings()
+    if (fresh) {
+      setAiSettings(
+        (st) =>
+          ({
+            ...st,
+            [section]: {
+              ...st[section],
+              hasKey: fresh[section].hasKey,
+              keyHint: fresh[section].keyHint
+            }
+          }) as typeof st
+      )
+    }
+    setKeyDrafts((d) => ({ ...d, [section]: '' }))
   }
 
   const detectModels = async (section: 'vlm' | 'text') => {
@@ -1104,11 +1139,10 @@ function Flow(): React.JSX.Element {
                           type="password"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={keyDrafts['vlm'] ?? ''}
-                          onChange={(e) => {
-                            setKeyDrafts((d) => ({ ...d, vlm: e.target.value }))
-                            if (e.target.value !== '') {
-                              saveAiSettings('vlm', { apiKey: e.target.value })
-                            }
+                          onChange={(e) => setKeyDrafts((d) => ({ ...d, vlm: e.target.value }))}
+                          onBlur={() => saveApiKey('vlm')}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
                           }}
                         />
                         {aiSettings.vlm.hasKey && (
@@ -1165,11 +1199,10 @@ function Flow(): React.JSX.Element {
                           type="password"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={keyDrafts['text'] ?? ''}
-                          onChange={(e) => {
-                            setKeyDrafts((d) => ({ ...d, text: e.target.value }))
-                            if (e.target.value !== '') {
-                              saveAiSettings('text', { apiKey: e.target.value })
-                            }
+                          onChange={(e) => setKeyDrafts((d) => ({ ...d, text: e.target.value }))}
+                          onBlur={() => saveApiKey('text')}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
                           }}
                         />
                         {aiSettings.text.hasKey && (
