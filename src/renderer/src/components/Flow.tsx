@@ -17,6 +17,7 @@ import {
   Upload,
   Video,
   ImageIcon,
+  Book,
   Edit,
   PanelLeft,
   PanelRight,
@@ -26,6 +27,11 @@ import {
 import { cn } from '../lib/utils'
 import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
 import { clampTimerMinutes } from '../lib/timer'
+import {
+  loadWorkspaceAssets,
+  openWorkspaceAsset,
+  type WorkspaceAsset
+} from '../lib/workspaceAssets'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -88,9 +94,6 @@ function Flow(): React.JSX.Element {
     return saved ? saved === 'dark' : true
   })
   const [isTopmost, setIsTopmost] = useState(false)
-  const [searchResults, setSearchResults] = useState<
-    { name: string; path: string; type: 'note' | 'video' | 'image' }[]
-  >([])
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   // Inline rename (window.prompt is unsupported in Electron renderers).
   const [renaming, setRenaming] = useState<{ path: string; newName: string } | null>(null)
@@ -103,8 +106,6 @@ function Flow(): React.JSX.Element {
       if (aSettings) setAiSettings(aSettings)
       const top = await window.api.windowIsTopmost()
       setIsTopmost(top)
-      const tags = await window.api.tagsGet()
-      setTagsMap(tags)
       const root = await window.api.appGetRoot()
       setAppRoot(root)
     }
@@ -116,31 +117,13 @@ function Flow(): React.JSX.Element {
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
 
-  const [allFiles, setAllFiles] = useState<
-    { name: string; path: string; type: 'note' | 'video' | 'image'; birthtimeMs?: number }[]
-  >([])
+  const [allFiles, setAllFiles] = useState<WorkspaceAsset[]>([])
 
   const fetchAllFiles = useCallback(async () => {
     try {
-      const notes = await window.api.getFiles('Notes')
-      const library = await window.api.getFiles('Library')
-      const inbox = await window.api.getFiles('Inbox')
-
-      const files = [
-        ...notes
-          .filter((f) => f.name.endsWith('.md'))
-          .map((f) => ({ ...f, type: 'note' as const })),
-        ...library
-          .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-          .map((f) => ({ ...f, type: 'video' as const })),
-        ...library
-          .filter((f) => f.name.match(/\.(png|jpg|jpeg|gif|webp)$/))
-          .map((f) => ({ ...f, type: 'image' as const })),
-        ...inbox
-          .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-          .map((f) => ({ ...f, type: 'video' as const }))
-      ]
+      const [files, tags] = await Promise.all([loadWorkspaceAssets(), window.api.tagsGet()])
       setAllFiles(files)
+      setTagsMap(tags)
     } catch (e) {
       console.error('Failed to load files', e)
     }
@@ -160,23 +143,16 @@ function Flow(): React.JSX.Element {
     return () => window.removeEventListener('focus', onFocus)
   }, [fetchAllFiles])
 
-  useEffect(() => {
-    if (!query || query.length < 2) {
-      setSearchResults([])
-      return
-    }
-
-    const filtered = allFiles
-      .filter((f) => {
-        const matchesName = f.name.toLowerCase().includes(query.toLowerCase())
-        const itemTags = tagsMap[f.path] || []
-        const matchesTag = itemTags.some((t) => t.toLowerCase().includes(query.toLowerCase()))
-        return matchesName || matchesTag
-      })
-      .slice(0, 10)
-
-    setSearchResults(filtered)
-  }, [query, allFiles, tagsMap])
+  const search = query.trim().toLowerCase()
+  const searchResults = search
+    ? allFiles
+        .filter(
+          (file) =>
+            file.name.toLowerCase().includes(search) ||
+            tagsMap[file.path]?.some((tag) => tag.toLowerCase().includes(search))
+        )
+        .slice(0, 10)
+    : []
 
   const saveSettings = async (updates: Partial<typeof pomodoroSettings>) => {
     const newSettings = { ...pomodoroSettings, ...updates }
@@ -497,13 +473,6 @@ function Flow(): React.JSX.Element {
     const newPath = buildRenamePath(renaming.path, trimmed)
     try {
       await window.api.renameFile(renaming.path, newPath)
-      // Migrate tags to the new path
-      if (tagsMap[renaming.path]) {
-        const newMap = { ...tagsMap, [newPath]: tagsMap[renaming.path] }
-        delete newMap[renaming.path]
-        setTagsMap(newMap)
-        await window.api.tagsUpdate(newMap)
-      }
       await fetchAllFiles()
     } catch (e: any) {
       alert(`Rename failed: ${e?.message || e}`)
@@ -513,17 +482,12 @@ function Flow(): React.JSX.Element {
 
   const handleDelete = async (path: string) => {
     if (confirm('Are you sure you want to delete this file?')) {
-      await window.api.deleteFile(path)
-
-      // Clean up tags
-      if (tagsMap[path]) {
-        const newMap = { ...tagsMap }
-        delete newMap[path]
-        setTagsMap(newMap)
-        await window.api.tagsUpdate(newMap)
+      try {
+        await window.api.deleteFile(path)
+        await fetchAllFiles()
+      } catch (error) {
+        alert(`Delete failed: ${error instanceof Error ? error.message : error}`)
       }
-
-      await fetchAllFiles() // Refresh search results
     }
   }
 
@@ -629,13 +593,7 @@ function Flow(): React.JSX.Element {
               .map((file) => (
                 <button
                   key={file.path}
-                  onClick={() => {
-                    if (file.type === 'note') {
-                      window.api.editorOpenFile({ path: file.path, type: 'note' })
-                    } else {
-                      openVault()
-                    }
-                  }}
+                  onClick={() => openWorkspaceAsset(file)}
                   className="w-full flex items-center gap-2 p-2 hover:bg-muted/30 rounded-xl transition-all group cursor-pointer text-left"
                   title={`Open ${file.name}`}
                 >
@@ -644,6 +602,8 @@ function Flow(): React.JSX.Element {
                       <FileText className="w-3 h-3" />
                     ) : file.type === 'video' ? (
                       <Film className="w-3 h-3" />
+                    ) : file.type === 'book' ? (
+                      <Book className="w-3 h-3" />
                     ) : (
                       <ImageIcon className="w-3 h-3" />
                     )}
@@ -737,7 +697,7 @@ function Flow(): React.JSX.Element {
           </div>
 
           {/* Search Results */}
-          {query.length > 1 && searchResults.length > 0 && (
+          {searchResults.length > 0 && (
             <div className="mx-6 mt-4 p-4 rounded-3xl bg-card border border-border/50 shadow-2xl animate-in fade-in slide-in-from-top-2 max-h-[300px] overflow-auto custom-scrollbar relative z-30 no-drag">
               <div className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3 px-2 flex justify-between">
                 <span>Global Search Protocol</span>
@@ -773,13 +733,7 @@ function Flow(): React.JSX.Element {
                       </div>
                     ) : (
                       <button
-                        onClick={() => {
-                          if (result.type === 'note') {
-                            window.api.editorOpenFile({ path: result.path, type: 'note' })
-                          } else {
-                            openVault()
-                          }
-                        }}
+                        onClick={() => openWorkspaceAsset(result)}
                         className="flex items-center gap-3 flex-1 min-w-0"
                       >
                         <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
@@ -787,6 +741,8 @@ function Flow(): React.JSX.Element {
                             <FileText className="w-4 h-4" />
                           ) : result.type === 'video' ? (
                             <Video className="w-4 h-4" />
+                          ) : result.type === 'book' ? (
+                            <Book className="w-4 h-4" />
                           ) : (
                             <ImageIcon className="w-4 h-4" />
                           )}
@@ -1045,7 +1001,6 @@ function Flow(): React.JSX.Element {
                           try {
                             const applied = await window.api.appSetRoot(picked)
                             setAppRoot(applied)
-                            setTagsMap(await window.api.tagsGet())
                             await fetchAllFiles()
                           } catch (e: any) {
                             alert(`Could not switch data directory: ${e?.message || e}`)

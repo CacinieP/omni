@@ -14,6 +14,11 @@ import { cn } from '../lib/utils'
 
 interface FindReplaceProps {
   editor: Editor | null
+  source?: {
+    text: string
+    select: (from: number, to: number) => void
+    change: (value: string) => void
+  }
   onClose: () => void
 }
 
@@ -22,7 +27,7 @@ interface SearchResult {
   to: number
 }
 
-export function FindReplace({ editor, onClose }: FindReplaceProps) {
+export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
   const [searchTerm, setSearchTerm] = useState('')
   const [replaceTerm, setReplaceTerm] = useState('')
 
@@ -37,9 +42,8 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
   // Results are derived from the document + query, not synced via an effect
   // (avoids cascading renders and the set-state-in-effect pitfall).
   const results = useMemo<SearchResult[]>(() => {
-    if (!editor || !searchTerm) return []
+    if ((!editor && !source) || !searchTerm) return []
     try {
-      const { doc } = editor.state
       const matches: SearchResult[] = []
 
       const flags = caseSensitive ? 'g' : 'gi'
@@ -50,24 +54,26 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
       }
       const regex = new RegExp(pattern, flags)
 
-      doc.descendants((node, pos) => {
-        if (node.isText) {
-          const text = node.text || ''
-          let match
-          while ((match = regex.exec(text)) !== null) {
-            // Zero-length matches (e.g. "a*") must advance manually or the
-            // loop never terminates.
-            if (match[0].length === 0) {
-              regex.lastIndex++
-              continue
-            }
-            matches.push({
-              from: pos + match.index,
-              to: pos + match.index + match[0].length
-            })
+      const scan = (text: string, pos: number) => {
+        let match
+        while ((match = regex.exec(text)) !== null) {
+          // Zero-length matches (e.g. "a*") must advance manually or the
+          // loop never terminates.
+          if (match[0].length === 0) {
+            regex.lastIndex++
+            continue
           }
+          matches.push({
+            from: pos + match.index,
+            to: pos + match.index + match[0].length
+          })
         }
-      })
+      }
+      if (source) scan(source.text, 0)
+      else
+        editor?.state.doc.descendants((node, pos) => {
+          if (node.isText) scan(node.text || '', pos)
+        })
 
       return matches
     } catch (e) {
@@ -75,7 +81,15 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
       return []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- doc.content identity tracks edits
-  }, [editor, searchTerm, caseSensitive, wholeWord, isRegex, editor?.state.doc.content])
+  }, [
+    editor,
+    searchTerm,
+    caseSensitive,
+    wholeWord,
+    isRegex,
+    editor?.state.doc.content,
+    source?.text
+  ])
 
   // Clamp at render instead of resetting via effect: after a query/doc change
   // the stored index may be out of range.
@@ -83,32 +97,44 @@ export function FindReplace({ editor, onClose }: FindReplaceProps) {
     results.length === 0 ? -1 : Math.min(Math.max(currentIndex, 0), results.length - 1)
 
   const jumpTo = (index: number) => {
-    if (!editor || results.length === 0) return
+    if ((!editor && !source) || results.length === 0) return
     const safeIndex = (index + results.length) % results.length
     setCurrentIndex(safeIndex)
     const match = results[safeIndex]
 
-    editor.commands.setTextSelection({ from: match.from, to: match.to })
-    editor.commands.scrollIntoView()
+    if (source) source.select(match.from, match.to)
+    else {
+      editor?.commands.setTextSelection({ from: match.from, to: match.to })
+      editor?.commands.scrollIntoView()
+    }
   }
 
   const next = () => jumpTo(safeIndex + 1)
   const prev = () => jumpTo(safeIndex - 1)
 
   const replace = () => {
-    if (!editor || safeIndex === -1) return
+    if (safeIndex === -1) return
     const match = results[safeIndex]
-    editor.commands.insertContentAt({ from: match.from, to: match.to }, replaceTerm)
+    if (source)
+      source.change(source.text.slice(0, match.from) + replaceTerm + source.text.slice(match.to))
+    else editor?.commands.insertContentAt({ from: match.from, to: match.to }, replaceTerm)
     // Selection will update automatically, causing re-search
   }
 
   const replaceAll = () => {
-    if (!editor || results.length === 0) return
+    if ((!editor && !source) || results.length === 0) return
 
     // Process in reverse order to preserve indices
     const reverseResults = [...results].reverse()
 
-    editor.commands.command(({ tr, dispatch }) => {
+    if (source) {
+      let text = source.text
+      for (const match of reverseResults)
+        text = text.slice(0, match.from) + replaceTerm + text.slice(match.to)
+      source.change(text)
+      return
+    }
+    editor?.commands.command(({ tr, dispatch }) => {
       if (dispatch) {
         reverseResults.forEach((match) => {
           tr.insertText(replaceTerm, match.from, match.to)

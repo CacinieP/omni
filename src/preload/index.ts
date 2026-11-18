@@ -1,3 +1,4 @@
+import type { ImportTarget } from '../shared/assets'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
@@ -8,6 +9,14 @@ export interface FileEntry {
   isDirectory: boolean
   path: string
   birthtimeMs: number
+}
+
+export interface VideoNoteContext {
+  notePath: string
+  assetFolder: string
+  legacyAssetFolder?: string
+  ambiguousNotePath?: string
+  ambiguousAssetFolder?: string
 }
 
 export interface PomodoroSettings {
@@ -46,13 +55,37 @@ export interface ScreenSource {
   thumbnail: string
 }
 
+function readNote(path: string): Promise<string>
+function readNote(path: string, allowMissing: boolean): Promise<string | null>
+function readNote(path: string, allowMissing = false): Promise<string | null> {
+  return ipcRenderer.invoke('fs:read-note', path, allowMissing)
+}
+
 const api = {
   openEditor: () => ipcRenderer.send('window:open-editor'),
-  openVault: () => ipcRenderer.send('window:open-vault'),
+  openVault: (path?: string) => ipcRenderer.send('window:open-vault', path),
+  openPdf: (path: string) => ipcRenderer.invoke('fs:open-pdf', path) as Promise<void>,
   openLens: () => ipcRenderer.send('window:open-lens'),
   editorOpenFile: (payload: { path: string; type: string }) =>
     ipcRenderer.send('editor:open-file', payload),
   takePendingEditorFile: () => ipcRenderer.invoke('editor:take-pending-file'),
+  onEditorFlushRequested: (flush: () => Promise<boolean>) => {
+    const listener = async (_: unknown, id: number): Promise<void> => {
+      let ok = false
+      try {
+        ok = await flush()
+      } catch (error) {
+        console.error('Editor flush failed', error)
+      } finally {
+        ipcRenderer.send('editor:flush-result', id, ok)
+      }
+    }
+    ipcRenderer.on('editor:flush-request', listener)
+    ipcRenderer.send('editor:flush-ready')
+    return () => {
+      ipcRenderer.removeListener('editor:flush-request', listener)
+    }
+  },
   onEditorOpenFile: (cb: (payload: { path: string; type: string }) => void) => {
     const listener = (_: unknown, payload: { path: string; type: string }) => cb(payload)
     ipcRenderer.on('editor:open-file', listener)
@@ -60,6 +93,8 @@ const api = {
       ipcRenderer.removeListener('editor:open-file', listener)
     }
   },
+  videoNoteContext: (path: string) =>
+    ipcRenderer.invoke('video:note-context', path) as Promise<VideoNoteContext>,
   getScreenSources: () => ipcRenderer.invoke('media:get-sources') as Promise<ScreenSource[]>,
   lensBeginAreaSelect: () =>
     ipcRenderer.invoke('lens:begin-area-select') as Promise<{
@@ -70,14 +105,26 @@ const api = {
   lensEndAreaSelect: () => ipcRenderer.invoke('lens:end-area-select'),
   getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir) as Promise<FileEntry[]>,
   readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),
+  readNote,
+  updateNote: (path: string, content: string) =>
+    ipcRenderer.invoke('fs:update-note', path, content) as Promise<void>,
+  createNote: (path: string, content: string) =>
+    ipcRenderer.invoke('fs:create-note', path, content) as Promise<void>,
   writeFile: (path: string, content: string) => ipcRenderer.invoke('fs:write-file', path, content),
   writeBuffer: (path: string, buffer: ArrayBuffer) =>
     ipcRenderer.invoke('fs:write-buffer', path, buffer),
+  onFileChanged: (cb: (change: { path: string; newPath?: string }) => void) => {
+    const listener = (_: unknown, change: { path: string; newPath?: string }) => cb(change)
+    ipcRenderer.on('fs:file-changed', listener)
+    return () => {
+      ipcRenderer.removeListener('fs:file-changed', listener)
+    }
+  },
   renameFile: (oldPath: string, newPath: string) =>
     ipcRenderer.invoke('fs:rename-file', oldPath, newPath),
   deleteFile: (path: string) => ipcRenderer.invoke('fs:delete-file', path),
   showItemInFolder: (path: string) => ipcRenderer.invoke('fs:show-in-folder', path),
-  importFile: (targetDir: 'Library' | 'Notes') =>
+  importFile: (targetDir: ImportTarget) =>
     ipcRenderer.invoke('fs:import-file', targetDir) as Promise<
       { imported: number; names: string[] } | false
     >,
@@ -101,8 +148,8 @@ const api = {
   windowIsTopmost: () => ipcRenderer.invoke('window:is-topmost'),
   clipUrl: (url: string) => ipcRenderer.invoke('media:clip-url', url) as Promise<ClipResult>,
   tagsGet: () => ipcRenderer.invoke('tags:get') as Promise<Record<string, string[]>>,
-  tagsUpdate: (mapping: Record<string, string[]>) =>
-    ipcRenderer.invoke('tags:update', mapping) as Promise<boolean>,
+  addTag: (path: string, tag: string) =>
+    ipcRenderer.invoke('tags:add', path, tag) as Promise<Record<string, string[]>>,
   appGetRoot: () => ipcRenderer.invoke('app:get-root') as Promise<string>,
   appPickRoot: () => ipcRenderer.invoke('app:pick-root') as Promise<string | false>,
   appSetRoot: (newRoot: string) => ipcRenderer.invoke('app:set-root', newRoot) as Promise<string>,

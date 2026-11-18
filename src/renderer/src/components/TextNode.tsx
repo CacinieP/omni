@@ -61,7 +61,14 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
           />
         ) : (
           <div
-            onDoubleClick={() => setIsEditing(true)}
+            onDoubleClick={
+              data.onRename
+                ? () => {
+                    setText(data.label)
+                    setIsEditing(true)
+                  }
+                : undefined
+            }
             className="text-xs font-medium text-center cursor-text min-h-[16px]"
           >
             {data.label}
@@ -70,7 +77,7 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
       </div>
 
       {/* Add Child Button */}
-      {isHovered && !isEditing && (
+      {data.onAddChild && isHovered && !isEditing && (
         <button
           className="absolute -right-3 top-1/2 -translate-y-1/2 bg-blue-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:scale-110 z-50 pointer-events-auto"
           onClick={(e) => {

@@ -76,7 +76,7 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
       // Replace label, keeping hashes
       const line = lines[lineIndex]
       if (line.match(/^(#+)\s/)) {
-        lines[lineIndex] = line.replace(/^(#+\s+)(.*)/, `$1${newLabel}`)
+        lines[lineIndex] = line.replace(/^(#+\s+)(.*)/, (_, prefix) => prefix + newLabel)
         onMarkdownChange(lines.join('\n'))
       }
     },
@@ -92,14 +92,14 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
       ...node,
       data: {
         ...node.data,
-        onAddChild: handleAddChild,
-        onRename: handleRename
+        onAddChild: onMarkdownChange ? handleAddChild : undefined,
+        onRename: onMarkdownChange ? handleRename : undefined
       }
     }))
 
     setNodes(interactiveNodes)
     setEdges(newEdges)
-  }, [markdown, setNodes, setEdges, handleAddChild, handleRename])
+  }, [markdown, setNodes, setEdges, handleAddChild, handleRename, onMarkdownChange])
 
   return (
     <div className="w-full h-full relative font-sans text-foreground animate-in fade-in duration-700">

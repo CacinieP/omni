@@ -23,13 +23,25 @@ MyDigitalLife/
 ├── Notes/      Markdown 笔记（.md）
 ├── Library/    书籍（pdf/epub）、视频、图片
 ├── Inbox/      Lens 录制的 WebM
-├── Assets/     视频快照（按视频名分子目录）
+├── VideoNotes/ 视频笔记和快照（按来源目录和完整视频文件名分开）
+├── Assets/     旧版本的视频快照
 ├── Logs/       Pomodoro.md 专注日志
 ├── Tags.json   文件 → 标签映射
 └── Settings.json  番茄钟与 AI 配置（不含密钥）
 ```
 
 AI API Key 用系统 `safeStorage`（macOS Keychain）加密存放在 userData，**不落 vault、不进渲染进程**。
+
+## 从导入到找回
+
+1. 在 Flow 导入 Markdown、书籍或媒体。Markdown 进入 `Notes/`，书籍和媒体进入 `Library/`。再次导入同名文件时，新副本会带编号。
+2. 在 Flow 输入文件名或标签。点笔记进入 Editor，点图片、视频或 EPUB 进入 Vault 查看所选文件。PDF 交给系统默认阅读器。
+3. 编辑笔记后可以直接切换或关闭。写入失败时，编辑器保留草稿并显示错误。重命名正在编辑的笔记后，可以继续向新文件写入。
+4. 在视频笔记中写注释或截图，再次打开同一视频即可继续。旧版笔记能唯一关联时会复制进新目录；有多种可能时可单独查看原稿。已关联笔记或快照的视频暂时保留原名。
+
+含表格、公式、YAML 或任务列表的笔记会自动使用 **Source**。可以直接改原文、查找替换，并通过 Mind-Nexus 预览大纲。
+
+更换数据目录前，请先结束录制并关闭 Editor、Vault 和 Lens。已有文件保留在原目录。
 
 ## 快捷键
 
@@ -65,7 +77,8 @@ npm run build   # typecheck + electron-vite build
 ### 打包
 
 ```bash
-npm run build:mac     # typecheck + DMG（macOS）
+npm run build:mac:local # 本机试用 / 无开发者证书，ad-hoc 签名 DMG
+npm run build:mac     # 使用已配置的 macOS 开发者签名
 npm run build:win     # typecheck + NSIS（Windows）
 npm run build:linux   # typecheck + AppImage/deb/snap
 npm run build:unpack  # 免安装目录（调试打包问题用）

@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useMemo } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEditor, EditorContent, type Editor as TipTapEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import {
@@ -20,23 +20,33 @@ import {
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import WindowControls from './WindowControls'
+import type { SaveState } from '../lib/note-autosave'
 import { markdownToHtml } from '../lib/markdown'
 import { markdownPasteHandler } from '../lib/markdown'
 
+import type { VideoNoteContext } from '../../../preload'
+import { assetUrl } from '../../../shared/assets'
+
 interface VideoEditorProps {
+  context: VideoNoteContext
   videoPath: string
   notePath: string
   initialContent: string
-  onSave: (content: string) => void
+  onEdit: (editor: TipTapEditor) => void
+  onSave: (editor: TipTapEditor) => Promise<boolean>
+  saveState: SaveState
   onClose?: () => void
   toggleTopmost?: () => void
   isTopmost?: boolean
 }
 
 export function VideoEditor({
+  context,
   videoPath,
   initialContent,
+  onEdit,
   onSave,
+  saveState,
   onClose,
   toggleTopmost,
   isTopmost
@@ -67,13 +77,14 @@ export function VideoEditor({
       .split('/')
       .pop()
       ?.replace(/\.[^/.]+$/, '') || 'Unknown'
-  const assetFolder = `Assets/${videoName}`
+  const { assetFolder, legacyAssetFolder } = context
 
   const editor = useEditor({
     // Image extension: snapshots inserted as <img> must survive the schema,
     // otherwise saving silently drops every captured frame.
     extensions: [StarterKit, Image.configure({ allowBase64: false })],
     content: initialContent,
+    onUpdate: ({ editor }) => onEdit(editor),
     editorProps: {
       ...markdownPasteHandler(),
       attributes: {
@@ -123,14 +134,19 @@ export function VideoEditor({
   useEffect(() => {
     const loadSnapshots = async () => {
       try {
-        const files = await window.api.getFiles(assetFolder)
-        setSnapshots(files.filter((f) => f.name.endsWith('.png')).map((f) => f.path))
+        const folders = legacyAssetFolder ? [assetFolder, legacyAssetFolder] : [assetFolder]
+        const files = (
+          await Promise.all(folders.map((folder) => window.api.getFiles(folder)))
+        ).flat()
+        setSnapshots(
+          files.filter((f) => !f.isDirectory && f.name.endsWith('.png')).map((f) => f.path)
+        )
       } catch {
         setSnapshots([])
       }
     }
     loadSnapshots()
-  }, [assetFolder])
+  }, [assetFolder, legacyAssetFolder])
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -320,7 +336,7 @@ export function VideoEditor({
       setSnapshotTimes((prev) => ({ ...prev, [fileName]: video.currentTime }))
       if (editor) {
         editor.commands.insertContent(
-          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${fileName}" alt="Snapshot" class="w-full" /><p class="text-[10px] font-mono text-muted-foreground mt-2">SNAPSHOT [${formatTime(video.currentTime)}]</p></div>\n`
+          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="${assetUrl(fileName)}" alt="Snapshot" class="w-full" /><p class="text-[10px] font-mono text-muted-foreground mt-2">SNAPSHOT [${formatTime(video.currentTime)}]</p></div>\n`
         )
       }
       setSelection(null)
@@ -329,18 +345,6 @@ export function VideoEditor({
   const updatePlaybackRate = (rate: number) => {
     setPlaybackRate(rate)
     if (videoRef.current) videoRef.current.playbackRate = rate
-  }
-
-  // Single save path with visible failure: a rejected write must not vanish.
-  const saveNote = async (html: string) => {
-    try {
-      await onSave(html)
-      setAiNotice(null)
-    } catch (e: any) {
-      setAiNotice(
-        `Save failed: ${e?.message || 'unknown error'} — content kept in editor, retry with the save button.`
-      )
-    }
   }
 
   const handleTranscribe = async () => {
@@ -355,7 +359,7 @@ export function VideoEditor({
           <blockquote>${text}</blockquote>
           <hr />
         `)
-        await saveNote(editor.getHTML())
+        await onSave(editor)
       }
     } catch (e: any) {
       setAiNotice(`Transcription failed: ${e.message}`)
@@ -410,7 +414,7 @@ export function VideoEditor({
             <video
               ref={videoRef}
               className="w-full h-full object-contain"
-              src={`atom://${videoPath}`}
+              src={assetUrl(videoPath)}
               crossOrigin="anonymous"
               onError={() => setError('Failed to load video source.')}
               onPlay={() => setIsPlaying(true)}
@@ -558,11 +562,18 @@ export function VideoEditor({
 
           <div className="flex items-center gap-3 no-drag">
             <button
-              onClick={() => saveNote(editor?.getHTML() || '')}
+              onClick={() => editor && void onSave(editor)}
               className="p-3 rounded-2xl bg-primary/10 text-primary hover:bg-primary hover:text-primary-foreground transition-all active:scale-90 shadow-lg shadow-primary/5"
               title="Save Media Insight"
             >
-              <Save className="w-5 h-5" />
+              {saveState === 'saving' ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <Save className="w-5 h-5" />
+              )}
+              <span className="sr-only" role="status">
+                {saveState}
+              </span>
             </button>
 
             <div className="w-px h-8 bg-border/20 mx-2" />
@@ -587,6 +598,27 @@ export function VideoEditor({
             </div>
           </div>
         </div>
+
+        {(context.ambiguousNotePath || context.ambiguousAssetFolder) && (
+          <div className="px-6 py-2 text-xs text-muted-foreground" role="note">
+            Multiple videos share this name. Earlier files are available separately.
+            {[
+              [context.ambiguousNotePath, 'Show earlier note'],
+              [context.ambiguousAssetFolder, 'Show earlier snapshots']
+            ].map(
+              ([path, label]) =>
+                path && (
+                  <button
+                    key={path}
+                    className="ml-2 underline"
+                    onClick={() => window.api.showItemInFolder(path)}
+                  >
+                    {label}
+                  </button>
+                )
+            )}
+          </div>
+        )}
 
         {aiNotice && (
           <div className="px-6 pt-2">
@@ -704,12 +736,12 @@ export function VideoEditor({
                   key={snap}
                   className="h-16 aspect-video bg-card rounded-lg border border-border/50 overflow-hidden relative group shrink-0 shadow-sm hover:shadow-md hover:border-primary/50 transition-all"
                 >
-                  <img src={`atom://${snap}`} className="w-full h-full object-cover" />
+                  <img src={assetUrl(snap)} className="w-full h-full object-cover" />
                   <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-2 transition-opacity backdrop-blur-[1px]">
                     <button
                       onClick={() =>
                         editor?.commands.insertContent(
-                          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="atom://${snap}" alt="Snapshot" class="w-full" /></div>\n`
+                          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="${assetUrl(snap)}" alt="Snapshot" class="w-full" /></div>\n`
                         )
                       }
                       className="bg-white/10 hover:bg-white/20 text-white p-1.5 rounded-lg transition-all"

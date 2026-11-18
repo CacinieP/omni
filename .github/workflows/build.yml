@@ -29,9 +29,17 @@ jobs:
 
       - name: Build macOS Artifacts (DMG)
         if: matrix.os == 'macos-latest'
-        run: npm run build:mac
+        run: npm run build:mac:local
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Smoke-test the packaged macOS app
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          app=$(find dist -maxdepth 2 -type d -name Omni.app -print -quit)
+          test -n "$app"
+          OMNI_SMOKE_APP="$PWD/$app/Contents/MacOS/Omni" npm run smoke
 
       - name: Build Windows Artifacts (NSIS & Portable)
         if: matrix.os == 'windows-latest'
