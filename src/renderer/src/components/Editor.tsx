@@ -1,5 +1,16 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEffect, useState, useRef } from 'react'
+import {
+  useEditor,
+  EditorContent,
+  getHTMLFromFragment,
+  type Editor as TipTapEditor
+} from '@tiptap/react'
+import { EditorState } from '@tiptap/pm/state'
+import { applySourceEdit, needsMarkdownSource, textareaText } from '../lib/markdown-source'
+import { listAssets } from '../../../shared/assets'
+import { NoteAutosave, type SaveState } from '../lib/note-autosave'
+import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
+import type { VideoNoteContext } from '../../../preload'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import {
@@ -34,12 +45,23 @@ import MindMap from './MindMap'
 import WindowControls from './WindowControls'
 import {
   htmlToMarkdown,
-  markdownToHtml,
+  looksLikeHtml,
   noteToEditorHtml,
+  markdownToHtmlSync,
   markdownPasteHandler
 } from '../lib/markdown'
 import { FindReplace } from './FindReplace'
 import { VideoEditor } from './VideoEditor'
+
+type Asset = { path: string; type: 'note' | 'video' }
+type ActiveFile = Asset & { name: string; videoContext?: VideoNoteContext }
+
+function loadRichContent(editor: TipTapEditor, html: string): void {
+  editor.commands.setContent(html, { emitUpdate: false })
+  // setContent alone leaves the previous document reachable through Cmd-Z.
+  const { doc, schema, plugins } = editor.state
+  editor.view.updateState(EditorState.create({ doc, schema, plugins }))
+}
 
 function Editor(): React.JSX.Element {
   useEffect(() => {
@@ -50,12 +72,19 @@ function Editor(): React.JSX.Element {
 
   // State for Files
   const [files, setFiles] = useState<{ name: string; path: string; type: 'note' | 'video' }[]>([])
-  const [activeFile, setActiveFile] = useState<{
+  const [activeFile, setActiveFile] = useState<ActiveFile | null>(null)
+  const active = useRef<ActiveFile | null>(null)
+  const session = useRef<{
     path: string
-    name: string
-    type: 'note' | 'video'
-    notePath?: string
+    exists: boolean
+    original: string | null
+    source: string | null
   } | null>(null)
+  const [sourceText, setSourceText] = useState<string | null>(null)
+  const sourceInput = useRef<HTMLTextAreaElement>(null)
+  const opening = useRef(0)
+  const openingPath = useRef<string | null>(null)
+  const [fileError, setFileError] = useState('')
   const [viewMode, setViewMode] = useState<'text' | 'map' | 'video'>('text')
   // context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -77,9 +106,41 @@ function Editor(): React.JSX.Element {
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [, forceUpdate] = useState(0)
-  // Save lifecycle: idle → saving → saved | error. Autosave keeps this honest.
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveState, setSaveState] = useState<SaveState>('saved')
   const [saveError, setSaveError] = useState('')
+  const [autosave] = useState(
+    () =>
+      new NoteAutosave((state, error) => {
+        setSaveState(state)
+        setSaveError(error || '')
+      })
+  )
+  const queueMarkdown = (serialize: () => string) => {
+    const destination = session.current
+    if (!destination) return
+    autosave.edit(async () => {
+      const markdown = serialize()
+      if (destination.exists) await window.api.updateNote(destination.path, markdown)
+      else {
+        await window.api.createNote(destination.path, markdown)
+        destination.exists = true
+      }
+    })
+  }
+  const queueEdit = (source: TipTapEditor) => {
+    if (!session.current || session.current.source !== null) return
+    session.current.original = null
+    // ProseMirror documents are immutable. Serialize the edited snapshot only
+    // when the debounce fires, even if another document has since been selected.
+    const { doc, schema } = source.state
+    queueMarkdown(() => htmlToMarkdown(getHTMLFromFragment(doc.content, schema)))
+  }
+  const editSource = (text: string) => {
+    if (!session.current) return
+    session.current.source = text
+    setSourceText(text)
+    queueMarkdown(() => text)
+  }
   // AI Assist (uses the configured General Intelligence endpoint)
   const [aiOpen, setAiOpen] = useState(false)
   const [aiPrompt, setAiPrompt] = useState('')
@@ -107,9 +168,31 @@ function Editor(): React.JSX.Element {
     // Image: video snapshots and Vault VLM analyses insert <img>/![...](...);
     // without this extension TipTap's schema silently strips them on save.
     extensions: [StarterKit, Image.configure({ allowBase64: false })],
-    content: '# Hello OmniEditor',
+    content: '',
+    onUpdate: ({ editor }) => {
+      if (active.current?.type === 'note') queueEdit(editor)
+    },
     editorProps: {
-      ...markdownPasteHandler(),
+      handlePaste: (view, event) => {
+        const text = event.clipboardData?.getData('text/plain') || ''
+        if (active.current?.type !== 'note' || !needsMarkdownSource(text))
+          return markdownPasteHandler().handlePaste(view, event)
+        // Serialize a copy of the current selection with a plain marker, then
+        // splice in the literal clipboard. The rich schema never sees the math/table.
+        const marker = 'OMNIPASTE' + crypto.randomUUID().replaceAll('-', '')
+        const doc = view.state.tr.insertText(marker).doc
+        const markdown = htmlToMarkdown(getHTMLFromFragment(doc.content, view.state.schema))
+        const offset = markdown.indexOf(marker)
+        if (offset < 0) return false
+        event.preventDefault()
+        editSource(markdown.slice(0, offset) + text + markdown.slice(offset + marker.length))
+        requestAnimationFrame(() => {
+          sourceInput.current?.focus()
+          const caret = textareaText(markdown.slice(0, offset) + text).length
+          sourceInput.current?.setSelectionRange(caret, caret)
+        })
+        return true
+      },
       attributes: {
         class:
           'prose prose-zinc dark:prose-invert max-w-none focus:outline-none min-h-[500px] text-lg font-light leading-relaxed'
@@ -134,17 +217,14 @@ function Editor(): React.JSX.Element {
 
   const loadFiles = async () => {
     try {
-      const notes = (await window.api.getFiles('Notes'))
-        .filter((f) => f.name.endsWith('.md'))
-        .map((f) => ({ ...f, type: 'note' as const }))
-      const library = (await window.api.getFiles('Library'))
-        .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-        .map((f) => ({ ...f, type: 'video' as const }))
-      const inbox = (await window.api.getFiles('Inbox'))
-        .filter((f) => f.name.match(/\.(mp4|webm|mkv|mov)$/))
-        .map((f) => ({ ...f, type: 'video' as const }))
-
-      setFiles([...notes, ...library, ...inbox])
+      const entries = await Promise.all(
+        ['Notes', 'Library', 'Inbox'].map((dir) => window.api.getFiles(dir))
+      )
+      setFiles(
+        listAssets(entries.flat()).flatMap((f) =>
+          f.type === 'note' || f.type === 'video' ? [{ ...f, type: f.type }] : []
+        )
+      )
       loadTags()
     } catch (e) {
       console.error(e)
@@ -152,17 +232,21 @@ function Editor(): React.JSX.Element {
   }
 
   const handleImport = async () => {
-    const res = await window.api.importFile('Notes')
-    if (res && res.imported > 0) loadFiles()
+    try {
+      const res = await window.api.importFile('Notes')
+      if (res && res.imported > 0) await loadFiles()
+    } catch (error) {
+      setFileError(String(error))
+    }
   }
 
   const handleAddTag = async (path: string) => {
     if (!newTag.trim()) return
-    const currentTags = tagsMap[path] || []
-    if (!currentTags.includes(newTag)) {
-      const newMap = { ...tagsMap, [path]: [...currentTags, newTag] }
-      setTagsMap(newMap)
-      await window.api.tagsUpdate(newMap)
+    try {
+      setTagsMap(await window.api.addTag(path, newTag.trim()))
+    } catch (error) {
+      setFileError(String(error))
+      return
     }
     setNewTag('')
     setShowTagInput(null)
@@ -201,92 +285,135 @@ function Editor(): React.JSX.Element {
     return matchesName || matchesTag
   })
 
-  const openFile = async (file: { path: string; type: 'note' | 'video' }) => {
-    if (file.type === 'note') {
-      const fileName = file.path.split(/[/\\]/).pop() || ''
-      setActiveFile({ ...file, name: fileName })
-      setViewMode('text')
-      try {
-        const content = await window.api.readFile(file.path)
-        editor?.commands.setContent(await noteToEditorHtml(content))
-      } catch (e) {
-        console.error('Failed to open file', e)
-      }
-    } else {
-      // Video Mode
-      const dir = file.path.substring(0, file.path.lastIndexOf('/'))
-      const name = file.path.substring(file.path.lastIndexOf('/') + 1, file.path.lastIndexOf('.'))
-      const notePath = `${dir}/${name}.md`
+  const openFile = async (file: Asset) => {
+    const request = ++opening.current
+    openingPath.current = file.path
+    if (!editor || active.current?.path === file.path) return
+    setFileError('')
+    try {
+      if (!(await autosave.flush()) || request !== opening.current) return
+      const name = file.path.split(/[/\\]/).pop() || file.path
+      const videoContext =
+        file.type === 'video' ? await window.api.videoNoteContext(file.path) : undefined
+      const notePath = videoContext?.notePath ?? file.path
+      const content = videoContext
+        ? await window.api.readNote(notePath, true)
+        : await window.api.readNote(notePath)
+      const raw =
+        file.type === 'note' && content !== null && needsMarkdownSource(content) ? content : null
+      const html = raw === null ? await noteToEditorHtml(content ?? '# Video Note\n') : null
+      if (request !== opening.current) return
+      // The previous document remains editable while disk I/O is pending.
+      if (!(await autosave.flush()) || request !== opening.current) return
 
-      let videoContent = '# Video Note\n'
-      try {
-        const existing = await window.api.readFile(notePath)
-        if (existing) videoContent = existing
-      } catch {
-        // If fail, we assume it doesn't exist
+      const next = { ...file, name, videoContext }
+      if (file.type === 'note') {
+        if (html !== null) loadRichContent(editor, html)
+      } else {
+        setVideoNoteContent(html ?? '')
       }
-      videoContent = await noteToEditorHtml(videoContent)
-
-      const fileName = file.path.split(/[/\\]/).pop() || ''
-      setVideoNoteContent(videoContent)
-      setActiveFile({ ...file, name: fileName, notePath })
-      setViewMode('video')
+      active.current = next
+      session.current = {
+        path: notePath,
+        exists: content !== null,
+        original: content && !looksLikeHtml(content) ? content : null,
+        source: raw
+      }
+      setSourceText(raw)
+      setActiveFile(next)
+      setViewMode(videoContext ? 'video' : 'text')
+      setSaveState('saved')
+      setSaveError('')
+    } catch (error) {
+      if (request === opening.current) setFileError(`Could not open ${file.path}: ${String(error)}`)
+    } finally {
+      if (request === opening.current) openingPath.current = null
     }
   }
 
-  // Cross-window "open this file": Recent Activity / search results in Flow
-  // target the existing editor through IPC; a queued file is claimed on mount.
+  // Register the listener before claiming a cold-start request. A newer click
+  // always wins over an earlier async file read.
   const openFileRef = useRef(openFile)
   openFileRef.current = openFile
   useEffect(() => {
-    window.api.takePendingEditorFile().then((pending) => {
-      if (pending?.path) openFileRef.current(pending as { path: string; type: 'note' | 'video' })
+    if (!editor) return
+    const beforeClaim = opening.current
+    const off = window.api.onEditorOpenFile((file) => void openFileRef.current(file as Asset))
+    window.api.takePendingEditorFile().then((file) => {
+      if (file?.path && beforeClaim === opening.current) void openFileRef.current(file as Asset)
     })
-    return window.api.onEditorOpenFile((payload) =>
-      openFileRef.current(payload as { path: string; type: 'note' | 'video' })
-    )
-  }, [])
+    return off
+  }, [editor])
 
-  const saveNote = useCallback(async () => {
-    if (!activeFile || activeFile.type !== 'note' || !editor) return
-    setSaveState('saving')
-    try {
-      const content = htmlToMarkdown(editor.getHTML())
-      await window.api.writeFile(activeFile.path, content)
-      setSaveState('saved')
-      setSaveError('')
-    } catch (e: any) {
-      // A failed write must never be silent: surface it and keep the content
-      // in the editor so the user can retry.
-      console.error('Save failed', e)
-      setSaveState('error')
-      setSaveError(e?.message || 'Unknown write error')
-    }
-  }, [activeFile, editor])
+  useEffect(() => window.api.onEditorFlushRequested(() => autosave.flush()), [autosave])
 
-  // Debounced autosave: every edit lands on disk ~1.2s after typing stops.
-  // Switching files cancels the pending timer (cleanup), so a late save can
-  // never write the previous note's content into the new file.
-  useEffect(() => {
-    if (!editor || !activeFile || activeFile.type !== 'note') return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onUpdate = (): void => {
-      clearTimeout(timer)
-      timer = setTimeout(() => void saveNote(), 1200)
+  const closeAsset = () => {
+    ++opening.current
+    active.current = null
+    session.current = null
+    openingPath.current = null
+    setActiveFile(null)
+    setSaveError('')
+  }
+
+  useEffect(
+    () =>
+      window.api.onFileChanged(({ path, newPath }) => {
+        const current = active.current
+        if (openingPath.current === path) {
+          ++opening.current
+          openingPath.current = null
+        }
+        if (current && (current.path === path || session.current?.path === path)) {
+          ++opening.current
+          if (!newPath || current.type === 'video') {
+            if (!newPath) autosave.discard()
+            closeAsset()
+            if (newPath && current.type === 'video' && current.path === path)
+              void openFileRef.current({ path: newPath, type: 'video' })
+          } else {
+            const renamed = { ...current, path: newPath, name: newPath.split('/').pop() || newPath }
+            if (session.current) session.current.path = newPath
+            active.current = renamed
+            setActiveFile(renamed)
+          }
+        }
+        void loadFilesRef.current()
+      }),
+    [autosave]
+  )
+
+  const currentMarkdown = () =>
+    session.current?.source ??
+    session.current?.original ??
+    (editor ? htmlToMarkdown(editor.getHTML()) : '')
+
+  const showSource = () => {
+    if (!session.current) return
+    const text = currentMarkdown()
+    session.current.source = text
+    setSourceText(text)
+    setViewMode('text')
+  }
+
+  const showCompose = () => {
+    if (sourceText !== null && session.current && editor) {
+      if (needsMarkdownSource(sourceText)) return
+      loadRichContent(editor, markdownToHtmlSync(sourceText))
+      session.current.original = sourceText
+      session.current.source = null
+      setSourceText(null)
     }
-    editor.on('update', onUpdate)
-    return () => {
-      editor.off('update', onUpdate)
-      clearTimeout(timer)
-    }
-  }, [editor, activeFile, saveNote])
+    setViewMode('text')
+  }
 
   const runAiAssist = async (): Promise<void> => {
     if (!editor || !aiPrompt.trim() || aiBusy) return
     setAiBusy(true)
     setAiError('')
     try {
-      const md = htmlToMarkdown(editor.getHTML())
+      const original = session.current
+      const md = currentMarkdown()
       const reply = await window.api.aiTextChat([
         {
           role: 'system',
@@ -295,8 +422,15 @@ function Editor(): React.JSX.Element {
         },
         { role: 'user', content: `Instruction: ${aiPrompt.trim()}\n\n---\nNote content:\n${md}` }
       ])
-      editor.commands.focus('end')
-      editor.commands.insertContent(await markdownToHtml(`\n\n---\n\n${reply}\n`))
+      if (!original || session.current !== original) return
+      const addition = `\n\n---\n\n${reply}\n`
+      if (original.source !== null || needsMarkdownSource(reply)) {
+        const text = currentMarkdown()
+        editSource(applySourceEdit(text, textareaText(text + addition)))
+      } else {
+        editor.commands.focus('end')
+        editor.commands.insertContent(markdownToHtmlSync(addition))
+      }
       setAiOpen(false)
       setAiPrompt('')
     } catch (e: any) {
@@ -310,22 +444,22 @@ function Editor(): React.JSX.Element {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault()
-        saveNote()
+        void autosave.flush()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [saveNote])
+  }, [autosave])
 
   const createNote = async () => {
-    const name = `Untitled-${Date.now()}.md`
-    const relPath = `Notes/${name}`
-    await window.api.writeFile(relPath, '# New Note\n')
-    await loadFiles()
-
-    const notes = await window.api.getFiles('Notes')
-    const file = notes.find((f) => f.name === name)
-    if (file) openFile({ ...file, type: 'note' })
+    try {
+      const path = `Notes/Untitled-${Date.now()}.md`
+      await window.api.createNote(path, '# New Note\n')
+      await openFile({ path, type: 'note' })
+      await loadFiles()
+    } catch (error) {
+      setFileError(`Could not create note: ${String(error)}`)
+    }
   }
 
   const clipUrl = async () => {
@@ -338,14 +472,11 @@ function Editor(): React.JSX.Element {
       const relPath = `Notes/${name}`
       const finalContent = `# ${data.title}\n\n[Source](${data.url})\n\n---\n\n${data.content}`
 
-      await window.api.writeFile(relPath, finalContent)
+      await window.api.createNote(relPath, finalContent)
       await loadFiles()
 
-      const notes = await window.api.getFiles('Notes')
-      const file = notes.find((f) => f.name === name)
-
       setClipModal({ show: false, url: '', loading: false })
-      if (file) openFile({ ...file, type: 'note' })
+      await openFile({ path: relPath, type: 'note' })
     } catch (e: any) {
       console.error(e)
       alert(`Clipping failed: ${e.message}`)
@@ -369,19 +500,8 @@ function Editor(): React.JSX.Element {
       if (!confirm('Are you sure you want to delete this asset?')) return
       try {
         await window.api.deleteFile(path)
-
-        // Clean up tags
-        if (tagsMap[path]) {
-          const newTagsMap = { ...tagsMap }
-          delete newTagsMap[path]
-          setTagsMap(newTagsMap)
-          await window.api.tagsUpdate(newTagsMap)
-        }
-
-        if (activeFile?.path === path) setActiveFile(null)
-        loadFiles()
-      } catch (e) {
-        console.error(e)
+      } catch (error) {
+        setFileError(`Could not delete ${path}: ${String(error)}`)
       }
     }
   }
@@ -390,7 +510,7 @@ function Editor(): React.JSX.Element {
     const target = file || contextMenu?.file
     if (target) {
       // Strip extension for cleaner UI
-      const nameWithoutExt = target.name.replace(/\.[^.]+$/, '')
+      const nameWithoutExt = nameWithoutExtension(target.name)
       setRenaming({ path: target.path, newName: nameWithoutExt })
       setContextMenu(null)
     }
@@ -399,45 +519,13 @@ function Editor(): React.JSX.Element {
   const handleRenameSubmit = async () => {
     if (renaming) {
       const trimmedName = renaming.newName.trim()
-      if (
-        !trimmedName ||
-        trimmedName ===
-          renaming.path
-            .split('/')
-            .pop()
-            ?.replace(/\.[^.]+$/, '')
-      ) {
-        setRenaming(null)
-        return
-      }
-
-      const lastSlash = Math.max(renaming.path.lastIndexOf('/'), renaming.path.lastIndexOf('\\'))
-      const dir = lastSlash !== -1 ? renaming.path.substring(0, lastSlash) : ''
-      const oldName = renaming.path.substring(lastSlash + 1)
-      const extMatch = oldName.match(/\.[^.]+$/)
-      const ext = extMatch ? extMatch[0] : ''
-
-      const baseName = trimmedName.endsWith(ext) ? trimmedName : `${trimmedName}${ext}`
-      const newPath = dir ? `${dir}/${baseName}` : baseName
-
-      try {
-        await window.api.renameFile(renaming.path, newPath)
-
-        // Migrate tags
-        if (tagsMap[renaming.path]) {
-          const newTagsMap = { ...tagsMap }
-          newTagsMap[newPath] = tagsMap[renaming.path]
-          delete newTagsMap[renaming.path]
-          setTagsMap(newTagsMap)
-          await window.api.tagsUpdate(newTagsMap)
+      const oldName = renaming.path.split('/').pop() || renaming.path
+      if (trimmedName && trimmedName !== nameWithoutExtension(oldName)) {
+        try {
+          await window.api.renameFile(renaming.path, buildRenamePath(renaming.path, trimmedName))
+        } catch (error) {
+          setFileError(`Could not rename ${oldName}: ${String(error)}`)
         }
-
-        if (activeFile?.path === renaming.path) {
-          setActiveFile((prev) => (prev ? { ...prev, path: newPath, name: baseName } : null))
-        }
-        await loadFiles()
-      } catch (e) {
-        console.error(e)
       }
       setRenaming(null)
     }
@@ -449,7 +537,7 @@ function Editor(): React.JSX.Element {
     setExportMenuOpen(false)
 
     try {
-      const textToSend = htmlToMarkdown(editor.getHTML())
+      const textToSend = currentMarkdown()
 
       const suggestedName = activeFile.name.replace(/\.md$/i, '')
 
@@ -495,6 +583,24 @@ function Editor(): React.JSX.Element {
 
   return (
     <div className="flex h-screen bg-background text-foreground font-sans overflow-hidden relative">
+      {(fileError || saveError) && (
+        <div
+          role="alert"
+          className="absolute bottom-4 left-1/2 z-[101] max-w-[80%] -translate-x-1/2 rounded-xl border border-red-500/50 bg-card p-3 text-sm shadow-lg no-drag"
+        >
+          {fileError || saveError}
+          {saveError && (
+            <button className="ml-3 underline" onClick={() => void autosave.flush()}>
+              Retry Save
+            </button>
+          )}
+          {fileError && (
+            <button className="ml-3 underline" onClick={() => setFileError('')}>
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
       {/* Context Menu */}
       {contextMenu && (
         <div
@@ -701,13 +807,22 @@ function Editor(): React.JSX.Element {
           viewMode === 'video' ? (
             <VideoEditor
               videoPath={activeFile.path}
-              notePath={activeFile.notePath!}
+              notePath={activeFile.videoContext!.notePath}
+              context={activeFile.videoContext!}
               initialContent={videoNoteContent}
               key={activeFile.path}
-              onSave={async (content) => {
-                await window.api.writeFile(activeFile.notePath!, htmlToMarkdown(content))
+              onEdit={(source) => {
+                if (active.current === activeFile) queueEdit(source)
               }}
-              onClose={() => setViewMode('text')}
+              saveState={saveState}
+              onSave={(source) => {
+                if (active.current !== activeFile) return Promise.resolve(false)
+                if (session.current && !session.current.exists) queueEdit(source)
+                return autosave.flush()
+              }}
+              onClose={async () => {
+                if (await autosave.flush()) closeAsset()
+              }}
               toggleTopmost={toggleTopmost}
               isTopmost={isTopmost}
             />
@@ -751,16 +866,29 @@ function Editor(): React.JSX.Element {
                 <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-2 no-drag min-w-0">
                   <div className="flex bg-muted/50 rounded-2xl p-1.5 border border-border/30 shadow-inner">
                     <button
-                      onClick={() => setViewMode('text')}
+                      onClick={showCompose}
+                      disabled={sourceText !== null && needsMarkdownSource(sourceText)}
                       className={cn(
                         'px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all',
-                        viewMode === 'text'
+                        viewMode === 'text' && sourceText === null
                           ? 'bg-card text-primary shadow-sm'
                           : 'text-muted-foreground hover:text-foreground'
                       )}
-                      title="Standard Text Mode"
+                      title={
+                        sourceText !== null && needsMarkdownSource(sourceText)
+                          ? 'Edit this Markdown in Source to preserve its formatting'
+                          : 'Standard Text Mode'
+                      }
                     >
                       <Type className="w-4 h-4" /> Compose
+                    </button>
+                    <button
+                      onClick={showSource}
+                      aria-pressed={viewMode === 'text' && sourceText !== null}
+                      title="Edit Markdown source"
+                      className="px-3 py-2 rounded-xl text-xs font-bold aria-pressed:bg-card aria-pressed:text-primary"
+                    >
+                      Source
                     </button>
                     <button
                       onClick={() => setViewMode('map')}
@@ -776,7 +904,7 @@ function Editor(): React.JSX.Element {
                     </button>
                   </div>
                   <button
-                    onClick={saveNote}
+                    onClick={() => void autosave.flush()}
                     className="flex items-center gap-3 text-sm bg-primary text-primary-foreground font-black uppercase tracking-widest px-6 py-3 rounded-2xl hover:scale-105 active:scale-95 transition-all shadow-xl shadow-primary/20"
                     title={
                       saveState === 'error'
@@ -797,7 +925,9 @@ function Editor(): React.JSX.Element {
                       ? 'Retry Save'
                       : saveState === 'saved'
                         ? 'Saved'
-                        : 'Publish'}
+                        : saveState === 'saving'
+                          ? 'Saving…'
+                          : 'Save'}
                   </button>
 
                   {/* AI Assist */}
@@ -913,24 +1043,62 @@ function Editor(): React.JSX.Element {
               {viewMode === 'text' ? (
                 <div className="flex-1 min-h-0 overflow-auto p-12 custom-scrollbar relative animate-in fade-in duration-500 no-drag">
                   {showFindReplace && (
-                    <FindReplace editor={editor} onClose={() => setShowFindReplace(false)} />
+                    <FindReplace
+                      editor={editor}
+                      onClose={() => setShowFindReplace(false)}
+                      source={
+                        sourceText === null
+                          ? undefined
+                          : {
+                              text: textareaText(sourceText),
+                              select: (from, to) => {
+                                sourceInput.current?.focus()
+                                sourceInput.current?.setSelectionRange(from, to)
+                              },
+                              change: (text) => editSource(applySourceEdit(sourceText, text))
+                            }
+                      }
+                    />
                   )}
                   <div className="max-w-4xl mx-auto">
-                    <EditorContent editor={editor} />
+                    {sourceText !== null ? (
+                      <textarea
+                        ref={sourceInput}
+                        key={activeFile.path}
+                        aria-label="Markdown source"
+                        spellCheck={false}
+                        value={textareaText(sourceText)}
+                        onChange={(event) =>
+                          editSource(applySourceEdit(sourceText, event.target.value))
+                        }
+                        className="w-full min-h-[65vh] resize-y bg-transparent font-mono text-sm leading-7 outline-none"
+                      />
+                    ) : (
+                      <EditorContent editor={editor} />
+                    )}
                   </div>
                 </div>
               ) : (
                 <div className="flex-1 h-full animate-in zoom-in-95 duration-500 no-drag">
+                  {sourceText !== null && (
+                    <p className="absolute z-10 m-3 rounded bg-card px-3 py-1 text-xs text-muted-foreground">
+                      Outline preview · edit headings in Source
+                    </p>
+                  )}
                   <MindMap
-                    markdown={editor ? htmlToMarkdown(editor.getHTML()) : ''}
-                    onMarkdownChange={async (newMd) => {
-                      const newHtml = await markdownToHtml(newMd)
-                      editor?.commands.setContent(newHtml as string)
-                      forceUpdate((n) => n + 1)
-                      if (activeFile?.path) {
-                        await window.api.writeFile(activeFile.path, newMd)
-                      }
-                    }}
+                    markdown={sourceText === null ? currentMarkdown() : textareaText(sourceText)}
+                    onMarkdownChange={
+                      sourceText !== null
+                        ? undefined
+                        : (newMd) => {
+                            if (needsMarkdownSource(newMd)) {
+                              editSource(newMd)
+                              return
+                            }
+                            editor?.commands.setContent(markdownToHtmlSync(newMd))
+                            forceUpdate((n) => n + 1)
+                          }
+                    }
                   />
                 </div>
               )}

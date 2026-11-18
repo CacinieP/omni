@@ -14,7 +14,7 @@ import {
   nativeImage,
   screen
 } from 'electron'
-import { join, isAbsolute, dirname, basename, extname } from 'path'
+import { join, isAbsolute, dirname, basename } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -29,8 +29,14 @@ import TurndownService from 'turndown'
 import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 
+import { importExtensions, type ImportTarget } from '../shared/assets'
+import { importAssets } from './services/importAssets'
+import { assertVideoRenameAllowed, videoNoteContext } from './services/videoNotes'
+import { VaultFiles } from './services/vaultFiles'
 import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
+import { protectEditorWindow } from './services/editorLifecycle'
+import { readNoteFile } from './services/noteFiles'
 import { validatePath as validatePathOf } from './services/paths'
 import { normalizeApiBase } from './services/apiBase'
 import { mergeAiSettings } from './services/aiSettings'
@@ -38,6 +44,8 @@ import { clampLensBounds, lensInitialBounds } from './services/lensBounds'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
+let editorAcceptsFiles = false
+let flushOpenEditor = (): Promise<boolean> => Promise.resolve(true)
 let pendingEditorFile: { path: string; type: string } | null = null
 let vaultWindow: BrowserWindow | null = null
 let lensWindow: BrowserWindow | null = null
@@ -79,46 +87,14 @@ try {
   console.error('Failed to load AppConfig', e)
 }
 
-// Helper to update derived paths (though they should be getters if OMNI_ROOT changes)
-// However, since we restart or just use OMNI_ROOT directly in join(), getters are better.
-// Refactoring usages to dynamic joins or getters.
-
-let tagsCache: Record<string, string[]> | null = null
-let tagsSaveTimeout: NodeJS.Timeout | null = null
-
-const loadTagsCache = async () => {
-  if (tagsCache) return
-  try {
-    const data = await fs.readFile(join(OMNI_ROOT, 'Tags.json'), 'utf-8')
-    tagsCache = JSON.parse(data)
-  } catch {
-    tagsCache = {}
-  }
-}
-
-// Ensure resources are marked as assets
-
-const scheduleTagsSave = () => {
-  if (tagsSaveTimeout) clearTimeout(tagsSaveTimeout)
-  tagsSaveTimeout = setTimeout(async () => {
-    if (!tagsCache) return
-    try {
-      await fs.writeFile(join(OMNI_ROOT, 'Tags.json'), JSON.stringify(tagsCache, null, 2))
-    } catch (e) {
-      console.error('Failed to save tags', e)
-    }
-  }, 2000)
-}
-
-const getLibraryPath = () => join(OMNI_ROOT, 'Library')
-const getNotesPath = () => join(OMNI_ROOT, 'Notes')
+let vaultFiles = new VaultFiles(OMNI_ROOT)
 
 // The vault layout is created on startup and on every root change so a fresh
 // install (or a moved root) never hits ENOENT on Tags.json / Logs writes.
 const VAULT_DIRS = ['Notes', 'Library', 'Inbox', 'Logs', 'Assets']
-async function ensureVaultDirs(): Promise<void> {
-  await fs.mkdir(OMNI_ROOT, { recursive: true })
-  await Promise.all(VAULT_DIRS.map((d) => fs.mkdir(join(OMNI_ROOT, d), { recursive: true })))
+async function ensureVaultDirs(root = OMNI_ROOT): Promise<void> {
+  await fs.mkdir(root, { recursive: true })
+  await Promise.all(VAULT_DIRS.map((d) => fs.mkdir(join(root, d), { recursive: true })))
 }
 
 function validatePath(targetPath: string): string {
@@ -219,20 +195,31 @@ function createEditorWindow(): BrowserWindow {
       ? `${process.env['ELECTRON_RENDERER_URL']}#/editor`
       : `file://${join(__dirname, '../renderer/index.html')}#/editor`
 
-  win.loadURL(url)
-  win.webContents.on('did-finish-load', () => {
-    if (pendingEditorFile) {
-      win.webContents.send('editor:open-file', pendingEditorFile)
-      pendingEditorFile = null
-    }
+  editorAcceptsFiles = false
+  flushOpenEditor = protectEditorWindow(win)
+  win.webContents.on('did-start-loading', () => {
+    editorAcceptsFiles = false
   })
+  win.once('closed', () => {
+    editorWindow = null
+    editorAcceptsFiles = false
+    pendingEditorFile = null
+    flushOpenEditor = () => Promise.resolve(true)
+  })
+  win.loadURL(url)
 
   return win
 }
 
-function createVaultWindow(): BrowserWindow {
+function createVaultWindow(assetPath?: string): BrowserWindow {
+  const base =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? process.env['ELECTRON_RENDERER_URL']
+      : pathToFileURL(join(__dirname, '../renderer/index.html')).href
+  const url = base + '#/vault' + (assetPath ? '?' + new URLSearchParams({ open: assetPath }) : '')
   if (vaultWindow && !vaultWindow.isDestroyed()) {
     if (vaultWindow.isMinimized()) vaultWindow.restore()
+    if (assetPath && vaultWindow.webContents.getURL() !== url) void vaultWindow.loadURL(url)
     vaultWindow.show()
     vaultWindow.focus()
     return vaultWindow
@@ -258,11 +245,6 @@ function createVaultWindow(): BrowserWindow {
   })
 
   win.on('ready-to-show', () => win.show())
-
-  const url =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}#/vault`
-      : `file://${join(__dirname, '../renderer/index.html')}#/vault`
 
   win.loadURL(url)
 
@@ -460,13 +442,15 @@ app.whenReady().then(async () => {
     editorWindow = createEditorWindow()
   })
 
-  ipcMain.on('window:open-vault', () => {
-    vaultWindow = createVaultWindow()
+  ipcMain.on('window:open-vault', (_, path?: string) => {
+    vaultWindow = createVaultWindow(path)
   })
 
   ipcMain.on('window:open-lens', () => {
     lensWindow = createLensWindow()
   })
+
+  ipcMain.handle('video:note-context', (_event, path: string) => videoNoteContext(OMNI_ROOT, path))
 
   ipcMain.handle('media:get-sources', async () => {
     const sources = await desktopCapturer.getSources({ types: ['window', 'screen'] })
@@ -547,6 +531,16 @@ app.whenReady().then(async () => {
     await fs.writeFile(fullPath, content, 'utf-8')
   })
 
+  ipcMain.handle('fs:read-note', (_, path: string, allowMissing: boolean) =>
+    readNoteFile(validatePath(path), allowMissing)
+  )
+  ipcMain.handle('fs:update-note', (_, path: string, content: string) =>
+    vaultFiles.saveNote(path, content, false)
+  )
+  ipcMain.handle('fs:create-note', (_, path: string, content: string) =>
+    vaultFiles.saveNote(path, content, true)
+  )
+
   ipcMain.handle('fs:write-buffer', async (_, path, buffer) => {
     const fullPath = validatePath(path)
     const dir = join(fullPath, '..')
@@ -555,34 +549,21 @@ app.whenReady().then(async () => {
     return true
   })
 
-  ipcMain.handle('fs:rename-file', async (_, oldPath, newPath) => {
-    const fullOld = validatePath(oldPath)
-    const fullNew = validatePath(newPath)
-
-    await fs.rename(fullOld, fullNew)
-
-    // Update Tags
-    await loadTagsCache()
-    if (tagsCache && tagsCache[oldPath]) {
-      tagsCache[newPath] = tagsCache[oldPath]
-      delete tagsCache[oldPath]
-      scheduleTagsSave()
-    }
+  async function changeVaultFile(path: string, newPath?: string): Promise<boolean> {
+    if (!(await flushOpenEditor())) throw new Error('Save the open document before changing files.')
+    if (newPath) await assertVideoRenameAllowed(OMNI_ROOT, path, newPath)
+    await vaultFiles.changeFile(path, newPath, () => {
+      if (editorWindow && !editorWindow.isDestroyed()) {
+        editorWindow.webContents.send('fs:file-changed', { path, newPath })
+      }
+    })
     return true
-  })
+  }
 
-  ipcMain.handle('fs:delete-file', async (_, path) => {
-    const fullPath = validatePath(path)
-    await fs.unlink(fullPath)
-
-    // Clean Tags
-    await loadTagsCache()
-    if (tagsCache && tagsCache[path]) {
-      delete tagsCache[path]
-      scheduleTagsSave()
-    }
-    return true
-  })
+  ipcMain.handle('fs:rename-file', (_, path: string, newPath: string) =>
+    changeVaultFile(path, newPath)
+  )
+  ipcMain.handle('fs:delete-file', (_, path: string) => changeVaultFile(path))
 
   // --- Pomodoro Summary Scheduler ---
 
@@ -915,7 +896,8 @@ app.whenReady().then(async () => {
   // queues the file until a freshly created editor has mounted.
   ipcMain.on('editor:open-file', (_event, payload: { path: string; type: string }) => {
     if (editorWindow && !editorWindow.isDestroyed()) {
-      editorWindow.webContents.send('editor:open-file', payload)
+      if (editorAcceptsFiles) editorWindow.webContents.send('editor:open-file', payload)
+      else pendingEditorFile = payload
       if (editorWindow.isMinimized()) editorWindow.restore()
       editorWindow.show()
       editorWindow.focus()
@@ -925,7 +907,9 @@ app.whenReady().then(async () => {
     }
   })
 
-  ipcMain.handle('editor:take-pending-file', () => {
+  ipcMain.handle('editor:take-pending-file', (event) => {
+    if (event.sender !== editorWindow?.webContents) return null
+    editorAcceptsFiles = true
     const pending = pendingEditorFile
     pendingEditorFile = null
     return pending
@@ -1001,16 +985,8 @@ app.whenReady().then(async () => {
   })
 
   // --- Tagging System ---
-  ipcMain.handle('tags:get', async () => {
-    await loadTagsCache()
-    return tagsCache || {}
-  })
-
-  ipcMain.handle('tags:update', async (_, mapping: Record<string, string[]>) => {
-    tagsCache = mapping
-    scheduleTagsSave()
-    return true
-  })
+  ipcMain.handle('tags:get', () => vaultFiles.getTags())
+  ipcMain.handle('tags:add', (_, path: string, tag: string) => vaultFiles.addTag(path, tag))
 
   ipcMain.handle('fs:show-in-folder', async (_, path) => {
     if (!path) {
@@ -1031,38 +1007,36 @@ app.whenReady().then(async () => {
     }
   })
 
-  ipcMain.handle('fs:import-file', async (event, targetDir: 'Library' | 'Notes') => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    const options: any = { properties: ['openFile', 'multiSelections'] }
+  ipcMain.handle('fs:open-pdf', async (_, path: string) => {
+    const absolutePath = validatePath(path)
+    if (!/\.pdf$/i.test(absolutePath)) throw new Error('Expected a PDF file')
+    if (!(await fs.stat(absolutePath)).isFile()) throw new Error('PDF file unavailable')
+    const error = await shell.openPath(absolutePath)
+    if (error) throw new Error(error)
+  })
 
+  ipcMain.handle('fs:import-file', async (event, target: ImportTarget) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Supported files', extensions: importExtensions(target) }]
+    }
     const { canceled, filePaths } = win
       ? await dialog.showOpenDialog(win, options)
       : await dialog.showOpenDialog(options)
     if (canceled) return false
 
-    const destDir = targetDir === 'Library' ? getLibraryPath() : getNotesPath()
-    try {
-      await fs.access(destDir)
-    } catch {
-      await fs.mkdir(destDir, { recursive: true })
-    }
-
-    const imported: string[] = []
-    for (const filePath of filePaths) {
-      const fileName = basename(filePath)
-      let destPath = join(destDir, fileName)
-      // Never overwrite existing vault files - deconflict with a numbered suffix
-      if (fsSync.existsSync(destPath)) {
-        const ext = extname(fileName)
-        const base = basename(fileName, ext)
-        let i = 1
-        while (fsSync.existsSync(join(destDir, `${base} (${i})${ext}`))) i++
-        destPath = join(destDir, `${base} (${i})${ext}`)
+    const result = await importAssets(OMNI_ROOT, target, filePaths)
+    if (result.failures.length) {
+      const message: Electron.MessageBoxOptions = {
+        type: 'warning',
+        message: `Imported ${result.imported} of ${filePaths.length} files`,
+        detail: result.failures.join('\n')
       }
-      await fs.copyFile(filePath, destPath)
-      imported.push(basename(destPath))
+      if (win && !win.isDestroyed()) await dialog.showMessageBox(win, message)
+      else await dialog.showMessageBox(message)
     }
-    return { imported: imported.length, names: imported }
+    return { imported: result.imported, names: result.names }
   })
 
   ipcMain.handle('media:clip-url', async (_, url: string) => {
@@ -1204,20 +1178,18 @@ app.whenReady().then(async () => {
     if (newRoot === '/' || newRoot === dirname(newRoot)) {
       throw new Error('Refusing to use a filesystem root as the data directory')
     }
-    await fs.mkdir(newRoot, { recursive: true })
-    const probe = join(newRoot, `.omni-write-test-${Date.now()}`)
-    try {
-      await fs.writeFile(probe, 'ok')
-    } catch {
-      throw new Error(`Directory is not writable: ${newRoot}`)
-    } finally {
-      await fs.unlink(probe).catch(() => {})
+    if (newRoot === OMNI_ROOT) return OMNI_ROOT
+    if ([editorWindow, vaultWindow, lensWindow].some((win) => win && !win.isDestroyed())) {
+      throw new Error('Close Editor, Vault and Lens before changing the data directory.')
     }
-    OMNI_ROOT = newRoot
-    tagsCache = null
-    await ensureVaultDirs()
+    await ensureVaultDirs(newRoot)
+    await fs.access(newRoot, fsSync.constants.W_OK)
     await fs.mkdir(USER_DATA, { recursive: true })
-    await fs.writeFile(CONFIG_PATH, JSON.stringify({ rootPath: newRoot }, null, 2))
+    const configTemp = CONFIG_PATH + '.tmp'
+    await fs.writeFile(configTemp, JSON.stringify({ rootPath: newRoot }, null, 2))
+    await fs.rename(configTemp, CONFIG_PATH)
+    OMNI_ROOT = newRoot
+    vaultFiles = new VaultFiles(OMNI_ROOT)
     return OMNI_ROOT
   })
 

@@ -60,10 +60,8 @@ Results print to stdout and are written to `/tmp/omni-ui-audit*.json`.
 
 A clean run reports `0` real findings (only `info` lines when modals are open).
 
-## Functional smoke (`npm run smoke`)
+## Functional smoke
 
-`scripts/smoke.cjs` drives the packaged app through 9 assertions (real disk +
-DOM): Flow load, storage root, note create/autosave, Saved state, search,
-inline rename, on-disk rename, Vault listing, Lens toolbar. The Lens check
-asserts button **titles** (not visible labels) so it survives the compact
-toolbar below 700px (#54, #58). Results: `/tmp/omni-smoke-results.json`.
+Build the app, then run `npm run smoke`. It starts Electron with a fresh profile and a temporary vault, checks the configured root, and removes the fixtures on exit. To test a packaged binary, set `OMNI_SMOKE_APP` to its executable path. An optional `OMNI_SMOKE_PORT` selects the debugging port.
+
+The script checks storage settings, Markdown autosave, search, inline rename, closing immediately after typing, reopening the saved content from Vault, and the Lens toolbar. Each check prints its result to the terminal.

@@ -12,12 +12,12 @@ By default, Omni initializes in `Desktop/Omni/MyDigitalLife`. You can change thi
 **Interface Basics:**
 
 - **Collapsible Sidebar**: All modules feature a toggleable navigator.
-- **Global Search**: Press `Alt+Space` (Flow) to find any asset across your space instantly.
+- **Global Search**: Press `Cmd/Ctrl+Shift+Space` (Flow) to find any asset across your space instantly.
 
 ### 2. Standard Operations
 
 **Creating Assets:**
-In the Editor, the **FilePlus** and **Globe** icons open the **Unified Creation Modal**.
+In the Editor, click **New Asset** to open the creation menu.
 
 - Choose **New Blank Note** for immediate writing.
 - Choose **Clip from URL** to scrape intelligence from the web.
@@ -32,12 +32,12 @@ In the Editor, the **FilePlus** and **Globe** icons open the **Unified Creation 
 **System-Wide Audio Settings:**
 Audio recording for Lens is managed in **Flow Settings > Lens**. Choose from:
 
-- `Mic`, `System`, `Mixed`, or `None`. Changes sync to Lens windows in real-time.
+- `Mic`, `System`, `Mixed`, or `None`. System and Mixed are available on Windows.
 
 ### 3. AI & Shortcuts
 
 - **AI Sync**: Configurable in Flow Settings. Requires valid API keys for LLM/VLM.
-- **Alt+Space**: Toggle Flow (Hub).
+- **Cmd/Ctrl+Shift+Space**: Toggle Flow (Hub).
 - **Space**: Toggle video play/pause in Editor.
 
 ---
@@ -52,12 +52,12 @@ Audio recording for Lens is managed in **Flow Settings > Lens**. Choose from:
 **界面基础:**
 
 - **可折叠侧边栏**: 所有模块都具备可切换的导航器。
-- **全局搜索**: 按下 `Alt+Space` (Flow) 即可瞬间查找空间内的任何资产。
+- **全局搜索**: 按下 `Cmd/Ctrl+Shift+Space` (Flow) 即可瞬间查找空间内的任何资产。
 
 ### 2. 标准操作
 
 **创建资产:**
-在编辑器中，**FilePlus** 和 **Globe** 图标会打开**统一创建弹窗**。
+在编辑器中，点 **New Asset** 打开创建菜单。
 
 - 选择 **New Blank Note** 进行即时写作。
 - 选择 **Clip from URL** 从 Web 抓取内容。
@@ -72,10 +72,10 @@ Audio recording for Lens is managed in **Flow Settings > Lens**. Choose from:
 **全局音频设置:**
 Lens 的录音音频在 **Flow 设置 > Lens** 中管理。可选：
 
-- `Mic` (麦克风), `System` (系统音), `Mixed` (混合) 或 `None` (无)。设置会实时同步至 Lens 窗口。
+- `Mic` (麦克风), `System` (系统音), `Mixed` (混合) 或 `None` (无)。System 和 Mixed 在 Windows 上可用。
 
 ### 3. AI 与快捷键
 
 - **AI 同步**: 在 Flow 设置中配置。LLM/VLM 需要有效的 API 密钥。
-- **Alt+Space**: 全局切换 Flow (中枢)。
+- **Cmd/Ctrl+Shift+Space**: 全局切换 Flow (中枢)。
 - **Space**: 在编辑器中切换视频 播放/暂停。

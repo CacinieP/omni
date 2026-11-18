@@ -23,24 +23,33 @@ import {
   Download,
   FilePlus
 } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { assetKind, assetUrl } from '../../../shared/assets'
+import { buildRenamePath } from '../lib/rename'
+import {
+  loadWorkspaceAssets,
+  openWorkspaceAsset,
+  type WorkspaceAsset
+} from '../lib/workspaceAssets'
 import { ReactReader } from 'react-reader'
 import { cn } from '../lib/utils'
 import WindowControls from './WindowControls'
 
 function Vault(): React.JSX.Element {
-  // New UI state
-  const [items, setItems] = useState<
-    { name: string; path: string; type: 'book' | 'note' | 'media'; date: number }[]
-  >([])
-  const [playingFile, setPlayingFile] = useState<string | null>(null)
+  const [items, setItems] = useState<WorkspaceAsset[]>([])
+  const [params, setParams] = useSearchParams()
+  const opened = params.get('open') || ''
+  const kind = assetKind(opened)
+  const playingFile = kind === 'video' || kind === 'image' ? opened : null
+  const readingBook = /\.epub$/i.test(opened) ? opened : null
   const [playbackRate, setPlaybackRate] = useState(1)
-  const [error, setError] = useState<string | null>(null)
+  const [failedFile, setFailedFile] = useState<string | null>(null)
   const [isTopmost, setIsTopmost] = useState(false)
   const [section, setSection] = useState<'bookshelf' | 'notebooks' | 'gallery'>('bookshelf')
   const [viewMode, setViewMode] = useState<'list' | 'cover'>('cover')
-  const [readingBook, setReadingBook] = useState<string | null>(null)
-  const [selectedText, setSelectedText] = useState<string | null>(null)
-  const [location, setLocation] = useState<string | number>(0)
+  const [clip, setClip] = useState<{ book: string; text: string } | null>(null)
+  const selectedText = clip?.book === readingBook ? clip?.text : null
+  const [page, setPage] = useState<{ book: string; location: string | number } | null>(null)
   const [tagFilter, setTagFilter] = useState<string>('')
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const saved = localStorage.getItem('omni-theme')
@@ -58,14 +67,20 @@ function Vault(): React.JSX.Element {
   const playerVideoRef = useRef<HTMLVideoElement>(null)
 
   const openMedia = (path: string) => {
-    // A previous file's load error must not lock the player forever.
-    setError(null)
-    setPlayingFile(path)
+    setFailedFile(null)
+    setParams({ open: path }, { replace: true })
   }
 
-  const closeMedia = () => {
-    setError(null)
-    setPlayingFile(null)
+  const openBook = (book: WorkspaceAsset) => {
+    if (/\.pdf$/i.test(book.path)) void openWorkspaceAsset(book)
+    else setParams({ open: book.path }, { replace: true })
+  }
+
+  const closeAsset = () => {
+    setSection(readingBook ? 'bookshelf' : 'gallery')
+    setFailedFile(null)
+    setClip(null)
+    setParams({}, { replace: true })
   }
 
   useEffect(() => {
@@ -80,47 +95,17 @@ function Vault(): React.JSX.Element {
 
   const loadLibrary = async () => {
     try {
-      setItems(await fetchLibraryItems())
+      const [files, tags] = await Promise.all([loadWorkspaceAssets(), window.api.tagsGet()])
+      setItems(files)
+      setTagsMap(tags)
     } catch (e) {
       console.error(e)
     }
   }
 
-  // Pure fetch + mapping (no setState) so the mount effect can subscribe via
-  // .then callbacks — keeps react-hooks/set-state-in-effect happy and avoids
-  // setting state after unmount.
-  const fetchLibraryItems = async () => {
-    const [libraryFiles, noteFiles] = await Promise.all([
-      window.api.getFiles('Library'),
-      window.api.getFiles('Notes')
-    ])
-
-    // Real filesystem birthtime from fs:read-dir; 0 = unknown (sorts oldest,
-    // rendered as —) instead of faking "now" for every file.
-    const enhance = (f: { name: string; path: string; birthtimeMs?: number }) => ({
-      name: f.name,
-      path: f.path,
-      date: f.birthtimeMs || 0
-    })
-
-    const mediaItems = libraryFiles
-      .filter((f) => !f.isDirectory && f.name.match(/\.(mp4|webm|mkv|mov|png|jpg|jpeg|gif|webp)$/i))
-      .map((f) => ({ ...enhance(f), type: 'media' as const }))
-
-    const bookItems = libraryFiles
-      .filter((f) => !f.isDirectory && f.name.match(/\.(pdf|epub)$/i))
-      .map((f) => ({ ...enhance(f), type: 'book' as const }))
-
-    const noteItems = noteFiles
-      .filter((f) => !f.isDirectory && f.name.endsWith('.md'))
-      .map((f) => ({ ...enhance(f), type: 'note' as const }))
-
-    return [...mediaItems, ...bookItems, ...noteItems]
-  }
-
   useEffect(() => {
     let cancelled = false
-    fetchLibraryItems()
+    loadWorkspaceAssets()
       .then((items) => {
         if (!cancelled) setItems(items)
       })
@@ -150,26 +135,22 @@ function Vault(): React.JSX.Element {
   }, [])
 
   const handleImport = async () => {
-    const targetDir = section === 'notebooks' ? 'Notes' : 'Library'
-    const success = await window.api.importFile(targetDir)
-    if (success) {
-      loadLibrary()
+    const target =
+      section === 'notebooks' ? 'Notes' : section === 'gallery' ? 'Gallery' : 'Bookshelf'
+    const result = await window.api.importFile(target)
+    if (result && result.imported) {
+      setTagFilter('')
+      await loadLibrary()
     }
   }
 
   const handleDelete = async (path: string) => {
-    if (confirm('Are you sure you want to delete this file?')) {
+    if (!confirm('Are you sure you want to delete this file?')) return
+    try {
       await window.api.deleteFile(path)
-
-      // Clean up tags
-      if (tagsMap[path]) {
-        const newMap = { ...tagsMap }
-        delete newMap[path]
-        setTagsMap(newMap)
-        await window.api.tagsUpdate(newMap)
-      }
-
-      loadLibrary()
+      await loadLibrary()
+    } catch (error) {
+      alert(`Delete failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -178,41 +159,26 @@ function Vault(): React.JSX.Element {
       setEditingItem(null)
       return
     }
-    const lastSlash = Math.max(oldPath.lastIndexOf('/'), oldPath.lastIndexOf('\\'))
-    const dir = oldPath.substring(0, lastSlash)
-    const ext = oldPath.substring(oldPath.lastIndexOf('.'))
-    const newPath = `${dir}/${renameValue.trim()}${ext}`
-
     try {
-      await window.api.renameFile(oldPath, newPath)
-
-      // Migrate tags
-      if (tagsMap[oldPath]) {
-        const newMap = { ...tagsMap }
-        newMap[newPath] = tagsMap[oldPath]
-        delete newMap[oldPath]
-        setTagsMap(newMap)
-        await window.api.tagsUpdate(newMap)
-      }
-    } catch (e: any) {
-      alert(`Rename failed: ${e?.message || e}`)
+      const newPath = buildRenamePath(oldPath, renameValue)
+      if (newPath !== oldPath) await window.api.renameFile(oldPath, newPath)
+      await loadLibrary()
+    } catch (error) {
+      alert(`Rename failed: ${error instanceof Error ? error.message : String(error)}`)
     }
-
     setEditingItem(null)
     setRenameValue('')
-    loadLibrary()
   }
 
   const handleAddTag = async (path: string) => {
     if (!newTag.trim()) return
-    const currentTags = tagsMap[path] || []
-    if (!currentTags.includes(newTag)) {
-      const newMap = { ...tagsMap, [path]: [...currentTags, newTag] }
-      setTagsMap(newMap)
-      await window.api.tagsUpdate(newMap)
+    try {
+      setTagsMap(await window.api.addTag(path, newTag.trim()))
+      setNewTag('')
+      setShowTagInput(null)
+    } catch (error) {
+      alert(`Could not save tag: ${error instanceof Error ? error.message : String(error)}`)
     }
-    setNewTag('')
-    setShowTagInput(null)
   }
 
   const handleAiAnalysis = async (file: { name: string; path: string }) => {
@@ -221,11 +187,13 @@ function Vault(): React.JSX.Element {
       if (btn) btn.style.animation = 'pulse 1s infinite'
 
       const text = await window.api.aiVlmOCR(file.path)
-      const noteName = file.name.replace(/\.[^/.]+$/, '') + '_Analysis.md'
+      const noteName =
+        file.name.replace(/\.[^/.]+$/, '') +
+        `_Analysis-${new Date().toISOString().replace(/[:.]/g, '-')}.md`
       const notePath = `Notes/${noteName}`
-      const content = `![Image](../${file.path})\n\n# AI Analysis\n\n${text}`
+      const content = `![Image](${assetUrl(file.path)})\n\n# AI Analysis\n\n${text}`
 
-      await window.api.writeFile(notePath, content)
+      await window.api.createNote(notePath, content)
       alert(`Analysis complete! Created: ${noteName}`)
 
       if (btn) btn.style.animation = ''
@@ -235,19 +203,20 @@ function Vault(): React.JSX.Element {
     }
   }
 
-  const saveHighlight = async () => {
+  const saveHighlight = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    const captured = new Date(performance.timeOrigin + event.timeStamp)
     if (!selectedText || !readingBook) return
     try {
       const bookName = readingBook.split(/[/\\]/).pop() || 'Unknown Book'
-      const noteName = `Fusion_Clip_${Date.now()}.md`
+      const noteName = `Fusion_Clip_${captured.getTime()}.md`
       const notePath = `Notes/${noteName}`
-      const content = `> ${selectedText}\n\n-- *${bookName}*\nCaptured: ${new Date().toLocaleString()}`
+      const content = `> ${selectedText}\n\n-- *${bookName}*\nCaptured: ${captured.toLocaleString()}`
 
-      await window.api.writeFile(notePath, content)
+      await window.api.createNote(notePath, content)
 
-      setSelectedText(null)
+      setClip(null)
       if (confirm(`Saved to ${noteName}. Open Editor now?`)) {
-        window.api.openEditor()
+        window.api.editorOpenFile({ path: notePath, type: 'note' })
       }
     } catch (e: any) {
       console.error(e)
@@ -259,7 +228,7 @@ function Vault(): React.JSX.Element {
     .filter((item) => {
       if (section === 'bookshelf' && item.type !== 'book') return false
       if (section === 'notebooks' && item.type !== 'note') return false
-      if (section === 'gallery' && item.type !== 'media') return false
+      if (section === 'gallery' && item.type !== 'image' && item.type !== 'video') return false
 
       if (tagFilter) {
         const matchesName = item.name.toLowerCase().includes(tagFilter.toLowerCase())
@@ -271,8 +240,8 @@ function Vault(): React.JSX.Element {
       return true
     })
     .sort((a, b) => {
-      if (sortMode === 'date-desc') return (b.date || 0) - (a.date || 0)
-      if (sortMode === 'date-asc') return (a.date || 0) - (b.date || 0)
+      if (sortMode === 'date-desc') return (b.birthtimeMs || 0) - (a.birthtimeMs || 0)
+      if (sortMode === 'date-asc') return (a.birthtimeMs || 0) - (b.birthtimeMs || 0)
       return a.name.localeCompare(b.name)
     })
 
@@ -496,7 +465,7 @@ function Vault(): React.JSX.Element {
                         <div
                           key={book.path}
                           onClick={() => {
-                            if (editingItem !== book.path) setReadingBook(book.path)
+                            if (editingItem !== book.path) openBook(book)
                           }}
                           className="group flex items-center gap-6 p-4 bg-card border border-border/50 rounded-2xl hover:bg-muted/30 cursor-pointer transition-all hover:scale-[1.01] shadow-sm hover:shadow-md"
                         >
@@ -521,7 +490,9 @@ function Vault(): React.JSX.Element {
                             <div className="flex-1 min-w-0">
                               <h3 className="font-bold text-base truncate">{book.name}</h3>
                               <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">
-                                {book.date ? new Date(book.date).toLocaleDateString() : '—'}
+                                {book.birthtimeMs
+                                  ? new Date(book.birthtimeMs).toLocaleDateString()
+                                  : '—'}
                               </p>
                             </div>
                           )}
@@ -566,7 +537,7 @@ function Vault(): React.JSX.Element {
                         <div
                           key={book.path}
                           onClick={() => {
-                            if (editingItem !== book.path) setReadingBook(book.path)
+                            if (editingItem !== book.path) openBook(book)
                           }}
                           className="aspect-[2/3] bg-card rounded-xl border border-border/50 flex items-center justify-center shadow-sm hover:shadow-md transition-all cursor-pointer group relative hover:-translate-y-1"
                         >
@@ -691,7 +662,7 @@ function Vault(): React.JSX.Element {
                         </div>
                       </div>
                       <div className="text-[10px] uppercase tracking-widest text-muted-foreground opacity-50">
-                        {note.date ? new Date(note.date).toLocaleDateString() : '—'}
+                        {note.birthtimeMs ? new Date(note.birthtimeMs).toLocaleDateString() : '—'}
                       </div>
                     </div>
 
@@ -774,12 +745,12 @@ function Vault(): React.JSX.Element {
                   >
                     {media.name.match(/\.(mp4|webm|mkv|mov)$/i) ? (
                       <video
-                        src={`atom://${media.path}`}
+                        src={assetUrl(media.path)}
                         className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
                       />
                     ) : (
                       <img
-                        src={`atom://${media.path}`}
+                        src={assetUrl(media.path)}
                         className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
                       />
                     )}
@@ -903,7 +874,7 @@ function Vault(): React.JSX.Element {
         {playingFile && (
           <div className="fixed inset-0 z-50 bg-matte-black/95 backdrop-blur-2xl flex items-center justify-center p-12 animate-in fade-in duration-500 no-drag">
             <button
-              onClick={closeMedia}
+              onClick={closeAsset}
               className="absolute top-10 right-10 z-20 w-14 h-14 bg-card/50 backdrop-blur-md border border-border/50 hover:bg-primary hover:text-primary-foreground rounded-full flex items-center justify-center transition-all hover:scale-110 active:scale-90"
               title="Close Player"
             >
@@ -933,7 +904,7 @@ function Vault(): React.JSX.Element {
                 ))}
               </div>
 
-              {error ? (
+              {failedFile === playingFile ? (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-card text-muted-foreground gap-6">
                   <AlertCircle className="w-24 h-24 text-red-500/50" />
                   <div className="text-center">
@@ -941,11 +912,11 @@ function Vault(): React.JSX.Element {
                       Stage Fault
                     </p>
                     <p className="text-xs font-bold mt-2 opacity-60 max-w-sm px-6 leading-relaxed">
-                      {error}
+                      Failed to load this file. It may be damaged or in an unsupported format.
                     </p>
                   </div>
                   <button
-                    onClick={closeMedia}
+                    onClick={closeAsset}
                     className="px-10 py-4 bg-primary text-primary-foreground font-black uppercase tracking-widest rounded-2xl transition-all hover:scale-105 active:scale-95 shadow-xl shadow-primary/20"
                     title="Return to Core Vault"
                   >
@@ -955,7 +926,7 @@ function Vault(): React.JSX.Element {
               ) : playingFile.match(/\.(mp4|webm|mkv|mov)$/i) ? (
                 <video
                   ref={playerVideoRef}
-                  src={`atom://${playingFile}`}
+                  src={assetUrl(playingFile)}
                   className="w-full h-full object-contain"
                   controls
                   autoPlay
@@ -963,14 +934,14 @@ function Vault(): React.JSX.Element {
                     // Re-apply the chosen speed when a new file loads.
                     e.currentTarget.playbackRate = playbackRate
                   }}
-                  onError={() =>
-                    setError(
-                      'Failed to load media component. File may be corrupted or format unsupported.'
-                    )
-                  }
+                  onError={() => setFailedFile(playingFile)}
                 />
               ) : (
-                <img src={`atom://${playingFile}`} className="w-full h-full object-contain" />
+                <img
+                  src={assetUrl(playingFile)}
+                  onError={() => setFailedFile(playingFile)}
+                  className="w-full h-full object-contain"
+                />
               )}
             </div>
           </div>
@@ -998,7 +969,7 @@ function Vault(): React.JSX.Element {
             </div>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setReadingBook(null)}
+                onClick={closeAsset}
                 className="p-2.5 hover:bg-muted rounded-full text-muted-foreground hover:text-foreground transition-all active:scale-95 border border-transparent hover:border-border/50"
               >
                 <X className="w-5 h-5" />
@@ -1008,26 +979,24 @@ function Vault(): React.JSX.Element {
 
           <div className="flex-1 relative bg-card/20">
             <ReactReader
-              url={`atom://${readingBook}`}
+              key={readingBook}
+              url={assetUrl(readingBook)}
               getRendition={(rendition) => {
                 rendition.on('selected', async (cfiRange) => {
                   try {
                     const range = await rendition.book.getRange(cfiRange)
                     if (range) {
-                      setSelectedText(range.toString())
+                      setClip({ book: readingBook, text: range.toString() })
                     }
                   } catch (e) {
                     console.error('Selection error', e)
                   }
                 })
-                // Clear selection on tap outside?
-                rendition.on('click', () => {
-                  // setSelectedText(null) // Optional: might annoy user if valid selection clearing
-                })
               }}
-              location={location}
-              locationChanged={(epubcifi) => setLocation(epubcifi)}
+              location={page?.book === readingBook ? page.location : 0}
+              locationChanged={(location) => setPage({ book: readingBook, location })}
               title={readingBook.split(/[/\\]/).pop() || 'Book'}
+              epubInitOptions={{ openAs: 'epub' }}
               epubOptions={{
                 flow: 'scrolled',
                 manager: 'default'
