@@ -184,7 +184,7 @@ async function main() {
     if ((await Promise.race([stopped.then(() => true), delay(3000, false)])) === false)
       child.kill('SIGKILL')
     await stopped
-    await fs.rm(temp, { recursive: true, force: true })
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
   }
 }
 

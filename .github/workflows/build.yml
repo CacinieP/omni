@@ -41,11 +41,29 @@ jobs:
           test -n "$app"
           OMNI_SMOKE_APP="$PWD/$app/Contents/MacOS/Omni" npm run smoke
 
-      - name: Build Windows Artifacts (NSIS & Portable)
+      - name: Build Windows installer (NSIS)
         if: matrix.os == 'windows-latest'
         run: npm run build:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Install and smoke-test the Windows release
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $package = Get-Content -Raw package.json | ConvertFrom-Json
+          $installer = Get-Item -LiteralPath "dist/$($package.name)-$($package.version)-setup.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'omni-electron'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /currentuser /D=$installDir" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
+          $app = Get-Item -LiteralPath (Join-Path $installDir 'omni-electron.exe')
+          $version = [version]$app.VersionInfo.ProductVersion
+          if ($version.ToString(3) -ne $package.version) {
+            throw "Installed product version $version differs from package version $($package.version)"
+          }
+          $env:OMNI_SMOKE_APP = $app.FullName
+          npm run smoke
 
       - name: Upload Multi-Platform Artifacts
         uses: actions/upload-artifact@v4
