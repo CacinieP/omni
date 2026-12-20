@@ -1,10 +1,29 @@
 # Omni
 
-**全能个人工作空间** —— 一个基于 Electron + React + TypeScript 的桌面应用，把「专注计时、Markdown 笔记、媒体资料库、屏幕录制」收进同一个本地优先的数字生活空间。
+**把「专注计时、Markdown 笔记、视频学习笔记、媒体资料库、屏幕录制」收进同一个本地优先的桌面工作空间。**
 
-所有数据都是你磁盘上的普通文件（Markdown / PNG / WebM / EPUB…），没有私有格式、没有云端锁定。
+[![Release](https://img.shields.io/github/v/release/CacinieP/omni?style=flat-square)](https://github.com/CacinieP/omni/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CacinieP/omni/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/CacinieP/omni?style=flat-square)](./LICENSE)
+[![Stars](https://img.shields.io/github/stars/CacinieP/omni?style=flat-square)](https://github.com/CacinieP/omni/stargazers)
 
-## 功能
+Omni 基于 **Electron + React + TypeScript** 构建。所有数据都是你磁盘上的普通文件（Markdown / PNG / WebM / EPUB…），没有私有格式，没有云端锁定。
+
+[下载安装](https://github.com/CacinieP/omni/releases/latest) · [界面预览](#界面预览) · [功能概览](#功能概览) · [从源码运行](#开发) · [反馈问题](https://github.com/CacinieP/omni/issues)
+
+## 界面预览
+
+以下均为演示资料库中的实际运行画面（深色模式，macOS）。
+
+| Flow · 专注中心与全局检索                   | Editor · Markdown 富文本 / 导图                      |
+| ------------------------------------------- | ---------------------------------------------------- |
+| ![Flow 专注中心](docs/screenshots/flow.png) | ![Editor Markdown 笔记](docs/screenshots/editor.png) |
+
+| VideoEditor · 视频与时间戳笔记                             | Vault · 资料库与媒体画廊                      |
+| ---------------------------------------------------------- | --------------------------------------------- |
+| ![VideoEditor 视频笔记](docs/screenshots/video-editor.png) | ![Vault 媒体画廊](docs/screenshots/vault.png) |
+
+## 功能概览
 
 | 模块               | 能力                                                                                                                                                                                                                                                                                                 |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,6 +32,17 @@
 | **Vault**          | 书架（EPUB 阅读 + 划线摘录成笔记）、笔记本、媒体画廊；真实文件时间排序；全屏播放器（倍速）；图片 AI 分析（VLM OCR → 生成分析笔记）；标签系统                                                                                                                                                         |
 | **VideoEditor**    | 视频 + 笔记并排；时间戳插入/点击跳转；全帧/区域快照；转写（whisper.cpp）与 OCR（VLM）结果带时间戳入笔记；History 面板回跳                                                                                                                                                                            |
 | **Lens**           | 屏幕/窗口/**区域**录制（区域为真实 canvas 裁剪）；麦克风/无声（Windows 另支持系统声回环）；录制画面自动排除自身 UI；3 秒倒计时；产出 WebM 存入 Inbox                                                                                                                                                 |
+
+## 下载安装
+
+前往 [最新 Release](https://github.com/CacinieP/omni/releases/latest) 按平台选择安装包（附 `SHA256SUMS.txt` 校验文件）：
+
+| 平台                  | 安装包                                                 | 安装说明                                                                                                           |
+| --------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| macOS · Apple Silicon | `omni-<version>.dmg` 或 `Omni-<version>-arm64-mac.zip` | 使用 **Developer ID Application** 签名并通过 Apple 公证（DMG 与 App 均已附票据），打开后拖入「应用程序」即可运行。 |
+| Windows · x64         | `omni-<version>-setup.exe`                             | 运行 NSIS 安装程序（未附 Authenticode 签名，SmartScreen 提示时选择「仍要运行」）。                                 |
+
+> 如果你自行从源码运行 `npm run build:mac:local` 构建未公证的本地包，首次打开需「右键 → 打开」或执行 `xattr -cr /Applications/Omni.app`。
 
 ## 数据布局
 
@@ -72,31 +102,34 @@ npm test        # vitest 单元测试
 npm run lint    # eslint
 npm run typecheck
 npm run build   # typecheck + electron-vite build
+npm run smoke   # 隔离资料库端到端冒烟验证
 ```
 
-### 打包
+### 打包与公证
 
 ```bash
 npm run build:mac:local # 本机试用 / 无开发者证书，ad-hoc 签名 DMG
-npm run build:mac     # 使用已配置的 macOS 开发者签名
-npm run build:win     # typecheck + NSIS（Windows）
-npm run build:linux   # typecheck + AppImage/deb/snap
-npm run build:unpack  # 免安装目录（调试打包问题用）
+npm run build:mac       # 使用本机 Developer ID Application 证书签名（Hardened Runtime）
+npm run release:mac     # 本机签名 + 冒烟验证 + 双阶段 Apple 公证（App + DMG 均附票据）+ SHA256SUMS
+npm run build:win       # typecheck + NSIS（Windows）
+npm run build:linux     # typecheck + AppImage/deb/snap
+npm run build:unpack    # 免安装目录（调试打包问题用）
 ```
 
-CI（`.github/workflows/ci.yml`）对每个 PR 强制 lint / typecheck / test / build 四道门禁；`build.yml` 在 main 上产出 mac/win 安装包。
+- **CI 门禁**（`.github/workflows/ci.yml`）：对 PR 与 `main` 强制执行 lint / typecheck / test / build。
+- **双平台构建验证**（`.github/workflows/build.yml`）：构建并执行 macOS / Windows 打包冒烟验收。
+- **手动发布与公证**（`.github/workflows/release.yml`）：通过 `workflow_dispatch` 手动触发，配置 Apple Secrets（`APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`KEYCHAIN_PASSWORD`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）后自动签名、公证、附票据、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
 
-> 测试覆盖：Markdown 往返（含 atom:// 图片）、重命名路径逻辑、计时钳制、API base 归一化、**vault 路径穿越/符号链接逃逸防护**、打包 marp 入口解析与 Chrome 探测。
+> 测试覆盖：Markdown 往返（含 `atom://` 图片）、重命名路径逻辑、计时钳制、API base 归一化、**vault 路径穿越/符号链接逃逸防护**、打包 marp 入口解析与 Chrome 探测。
 
 ## 已知限制
 
 - macOS/Linux 录制系统声音需要虚拟回环设备（如 BlackHole），设置页已按平台禁用不可用选项
-- 未公证的 macOS 包首次打开需「右键 → 打开」
 - 自动更新未接线：请通过 GitHub Releases 手动更新
 
 ## 更多文档
 
-- [产品报告](handbook/Product_Report.md) · [技术报告](handbook/Technical_Report.md) · [用户手册](handbook/User_Manual.md)
+- [产品报告](handbook/Product_Report.md) · [技术报告](handbook/Technical_Report.md) · [用户手册](handbook/User_Manual.md) · [变更日志](CHANGELOG.md)
 
 ## License
 

@@ -5,6 +5,9 @@ directories:
 files:
   - '!**/.vscode/*'
   - '!src/*'
+  - '!docs/**'
+  - '!handbook/**'
+  - '!scripts/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
@@ -28,12 +31,18 @@ nsis:
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+    NSMicrophoneUsageDescription: Omni Lens uses the microphone when recording narrated screen captures.
+    NSDesktopFolderUsageDescription: Omni stores its default local workspace under Desktop/Omni unless you choose another folder.
+    NSDocumentsFolderUsageDescription: Omni accesses your Documents folder when you import files or choose it as your workspace.
+    NSDownloadsFolderUsageDescription: Omni accesses your Downloads folder when you import media or books.
+  # Notarization is handled explicitly by scripts/notarize-mac.sh and
+  # .github/workflows/release.yml via xcrun notarytool so both Omni.app (inside
+  # the ZIP/DMG) and the DMG itself get stapled in one deterministic pipeline.
   notarize: false
 dmg:
   artifactName: ${name}-${version}.${ext}
@@ -42,7 +51,7 @@ linux:
     - AppImage
     - snap
     - deb
-  maintainer: cacinie@gmail.com
+  maintainer: CacinieP <129482851+CacinieP@users.noreply.github.com>
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}

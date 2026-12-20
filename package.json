@@ -20,6 +20,7 @@
     "build:mac:local": "npm run build && electron-builder --mac --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false",
     "build:win": "npm run build && electron-builder --win --publish never",
     "build:mac": "npm run build && electron-builder --mac --publish never",
+    "release:mac": "bash scripts/notarize-mac.sh",
     "build:linux": "npm run build && electron-builder --linux --publish never",
     "audit:ui": "node scripts/ui-audit.cjs",
     "smoke": "node scripts/smoke.cjs",

@@ -1,0 +1,246 @@
+name: Release
+
+# Manual release builder for macOS (signed + notarized) and Windows.
+#
+# Triggered ONLY via workflow_dispatch (the GitHub Actions "Run workflow"
+# button) to keep releases opt-in and avoid burning Actions minutes on every
+# tag push. Reuses the same 6 Apple secrets as CacinieP/NetAssist:
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, KEYCHAIN_PASSWORD,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#
+# If no `tag` is supplied, it defaults to `v<version>` read from package.json.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.2.0). Leave empty to use v<package.json version>.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Apple code-signing is optional: enabled when APPLE_CERTIFICATE is set.
+      # Without it, falls back to an ad-hoc build.
+      - name: Import Apple Certificate
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "APPLE_CERTIFICATE secret not set — building ad-hoc unsigned macOS bundle."
+            echo "MAC_SIGNED=0" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          EXISTING_KEYCHAINS=$(security list-keychains -d user | tr -d '"' | xargs)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
+          security default-keychain -s "$KEYCHAIN_PATH"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          echo "CSC_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "MAC_SIGNED=1" >> "$GITHUB_ENV"
+
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          if [ "${MAC_SIGNED:-0}" = "1" ]; then
+            npm run build
+            npx electron-builder --mac dir --publish never
+            app=$(find dist -maxdepth 2 -type d -name Omni.app -print -quit)
+            codesign --verify --deep --strict "$app"
+            CODESIGN_INFO=$(codesign -dv --verbose=4 "$app" 2>&1)
+            grep -q 'flags=0x10000(runtime)' <<< "$CODESIGN_INFO"
+          else
+            CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac:local
+          fi
+
+      - name: Smoke-test packaged macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=$(find dist -maxdepth 2 -type d -name Omni.app -print -quit)
+          test -n "$app"
+          OMNI_SMOKE_APP="$PWD/$app/Contents/MacOS/Omni" npm run smoke
+
+      # Two-stage Apple notarization (matching local scripts/notarize-mac.sh):
+      # 1. Notarize & staple Omni.app so ZIP and DMG both carry a stapled app.
+      # 2. Build ZIP + DMG from the stapled app, then notarize & staple the DMG.
+      - name: Notarize and package macOS DMG & ZIP
+        if: runner.os == 'macOS' && env.MAC_SIGNED == '1'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          APP=$(find dist -maxdepth 2 -type d -name Omni.app -print -quit)
+          ZIP_OUT="dist/Omni-${VERSION}-arm64-mac.zip"
+          DMG_OUT="dist/omni-${VERSION}.dmg"
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+
+          CAN_NOTARIZE=0
+          if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+            CAN_NOTARIZE=1
+          else
+            echo "APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID secrets missing — skipping notarization."
+          fi
+
+          if [ "$CAN_NOTARIZE" = "1" ]; then
+            echo "Notarizing $APP ..."
+            ditto -c -k --keepParent "$APP" "$STAGE/Omni-app.zip"
+            xcrun notarytool submit "$STAGE/Omni-app.zip" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$APP"
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute --verbose "$APP"
+          fi
+
+          ditto -c -k --keepParent "$APP" "$ZIP_OUT"
+
+          mkdir -p "$STAGE/dmg"
+          ditto "$APP" "$STAGE/dmg/Omni.app"
+          ln -s /Applications "$STAGE/dmg/Applications"
+          hdiutil create -volname "Omni ${VERSION}" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG_OUT"
+
+          IDENTITY=$(security find-identity -v -p codesigning "$CSC_KEYCHAIN" | grep 'Developer ID Application:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          codesign --force --sign "$IDENTITY" --keychain "$CSC_KEYCHAIN" --timestamp "$DMG_OUT"
+
+          if [ "$CAN_NOTARIZE" = "1" ]; then
+            echo "Notarizing $DMG_OUT ..."
+            xcrun notarytool submit "$DMG_OUT" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$DMG_OUT"
+            xcrun stapler validate "$DMG_OUT"
+          fi
+
+      - name: Build Windows installer (NSIS)
+        if: runner.os == 'Windows'
+        run: npm run build:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Install and smoke-test Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $package = Get-Content -Raw package.json | ConvertFrom-Json
+          $installer = Get-Item -LiteralPath "dist/$($package.name)-$($package.version)-setup.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'omni-electron'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /currentuser /D=$installDir" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
+          $app = Get-Item -LiteralPath (Join-Path $installDir 'omni-electron.exe')
+          $version = [version]$app.VersionInfo.ProductVersion
+          if ($version.ToString(3) -ne $package.version) {
+            throw "Installed product version $version differs from package version $($package.version)"
+          }
+          $env:OMNI_SMOKE_APP = $app.FullName
+          npm run smoke
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: omni-${{ matrix.platform }}
+          path: |
+            dist/*.dmg
+            dist/*-mac.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            VERSION=$(node -p "require('./package.json').version")
+            echo "value=v${VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Flatten artifacts and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release
+          find artifacts -type f \( \
+            -name '*.dmg' -o \
+            -name '*-mac.zip' -o \
+            -name '*-setup.exe' \
+          \) -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          echo "=== release assets ==="
+          ls -la release/
+          cat release/SHA256SUMS.txt
+
+      - name: Create / update GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.value }}
+          name: Omni ${{ steps.tag.outputs.value }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

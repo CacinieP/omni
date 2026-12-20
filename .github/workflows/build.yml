@@ -68,7 +68,7 @@ jobs:
       - name: Upload Multi-Platform Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: omini-installers-${{ matrix.os }}
+          name: omni-installers-${{ matrix.os }}
           path: |
             dist/*.dmg
             dist/*-setup.exe
