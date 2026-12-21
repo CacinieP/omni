@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-12-21
+
+- **安全与隔离加固** (#70, #77) · 网页剪藏阻断内网/私网 SSRF 与危险重定向，净化渲染 HTML 与外部链接协议；收紧 `atom://` 资源协议与主进程 IPC 入参校验，强化资料库路径隔离。
+- **数据与存储可靠性** (#72, #75, #77) · 损坏的 `Settings.json` / `Tags.json` 不再被默认值静默覆盖；独占重命名防覆盖，AI 密钥存储、清理与端点地址校验更稳健。
+- **编辑器、视频笔记与 Lens 修复** (#71, #73, #74, #77, #91) · 查找替换加入正则防 ReDoS 与防抖；修复重命名防重提交、视频/媒体播放器资源回收与错误恢复、Lens 覆盖层鼠标穿透同步与选区边界钳制，并清理全部 React Hook 规范告警。
+- **运行时与工具链升级** (#88, #91) · Electron 升级至 `45.8.2`（Node 24 / Chromium 156），构建与测试栈升级至 `electron-vite 6`、`Vite 8`、`Vitest 5`、`@xyflow/react 13`、`lucide-react 1.94`、`TipTap 3.35`、`marked 18`、`jsdom 31`、`electron-builder 26.18`，单元测试扩充至 131 项（#76）。
+- **发布工程与自动化** (#88, #91) · 补齐 README 实机截图与双阶段 Apple 公证脚本/工作流；GitHub Actions 迁移至 v7/v8 与 Node 22，启用 Dependabot 分组与阻塞大版本固定策略，修复打包冒烟重命名竞态。
+- **安装包** · 提供 Apple Silicon 的 macOS DMG / ZIP 和 Windows x64 的 NSIS 安装程序（附 `SHA256SUMS.txt`）。macOS 版已使用 Developer ID Application 签名并通过 Apple 公证（App 与 DMG 均已附票据）。
+
 ## 1.2.0 — 2026-11-18
 
 - **编辑与保存** (#67, #68) · 普通笔记和视频笔记在切换、关窗和退出前完成保存。重命名打开中的笔记后可以继续写入，遇到同名目标时保留两份文件。写盘失败的草稿可重试。
