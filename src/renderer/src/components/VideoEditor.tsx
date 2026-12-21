@@ -351,14 +351,26 @@ export function VideoEditor({
     setAsrLoading(true)
     try {
       const text = await window.api.aiAsrTranscribe(videoPath)
-      if (editor) {
+      if (editor && !editor.isDestroyed) {
         const timestamp = formatTime(videoRef.current?.currentTime ?? 0)
+        const lines = text.split(/\r?\n/).filter((line) => line.length > 0)
+        const quoteParagraphs =
+          lines.length > 0
+            ? lines.map((line) => ({
+                type: 'paragraph',
+                content: [{ type: 'text', text: line }]
+              }))
+            : [{ type: 'paragraph', content: [{ type: 'text', text: 'No speech detected.' }] }]
         editor.commands.focus('end')
-        editor.commands.insertContent(`
-          <h3>🎙️ Transcript [${timestamp}]</h3>
-          <blockquote>${text}</blockquote>
-          <hr />
-        `)
+        editor.commands.insertContent([
+          {
+            type: 'heading',
+            attrs: { level: 3 },
+            content: [{ type: 'text', text: `🎙️ Transcript [${timestamp}]` }]
+          },
+          { type: 'blockquote', content: quoteParagraphs },
+          { type: 'horizontalRule' }
+        ])
         await onSave(editor)
       }
     } catch (e: any) {

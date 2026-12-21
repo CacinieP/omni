@@ -93,6 +93,7 @@ function Editor(): React.JSX.Element {
     file: { name: string; path: string }
   } | null>(null)
   const [renaming, setRenaming] = useState<{ path: string; newName: string } | null>(null)
+  const renameSubmittingRef = useRef(false)
   const [showFindReplace, setShowFindReplace] = useState(false)
   const [clipModal, setClipModal] = useState({ show: false, url: '', loading: false })
   const [searchQuery, setSearchQuery] = useState('')
@@ -467,10 +468,20 @@ function Editor(): React.JSX.Element {
     setClipModal((prev) => ({ ...prev, loading: true }))
     try {
       const data = await window.api.clipUrl(clipModal.url)
-      const sanitizedTitle = data.title.replace(/[:\\/*?"<>|]/g, '').substring(0, 50)
+      const cleanTitle = (data.title || 'Clipped Article')
+        .replace(/[\r\n\t]+/g, ' ')
+        // eslint-disable-next-line no-control-regex -- intentionally stripping control characters from web titles
+        .replace(/[\x00-\x1f\x7f]/g, '')
+        .trim()
+      const sanitizedTitle =
+        cleanTitle
+          .replace(/[:\\/*?"<>|]/g, '')
+          .replace(/[. ]+$/g, '')
+          .substring(0, 50)
+          .trim() || 'Clipped-Article'
       const name = `${sanitizedTitle}-${Date.now()}.md`
       const relPath = `Notes/${name}`
-      const finalContent = `# ${data.title}\n\n[Source](${data.url})\n\n---\n\n${data.content}`
+      const finalContent = `# ${cleanTitle || 'Clipped Article'}\n\n[Source](${data.url})\n\n---\n\n${data.content}`
 
       await window.api.createNote(relPath, finalContent)
       await loadFiles()
@@ -517,17 +528,21 @@ function Editor(): React.JSX.Element {
   }
 
   const handleRenameSubmit = async () => {
-    if (renaming) {
-      const trimmedName = renaming.newName.trim()
-      const oldName = renaming.path.split('/').pop() || renaming.path
+    if (!renaming || renameSubmittingRef.current) return
+    const target = renaming
+    renameSubmittingRef.current = true
+    setRenaming(null)
+    try {
+      const trimmedName = target.newName.trim()
+      const oldName = target.path.split('/').pop() || target.path
       if (trimmedName && trimmedName !== nameWithoutExtension(oldName)) {
-        try {
-          await window.api.renameFile(renaming.path, buildRenamePath(renaming.path, trimmedName))
-        } catch (error) {
-          setFileError(`Could not rename ${oldName}: ${String(error)}`)
-        }
+        await window.api.renameFile(target.path, buildRenamePath(target.path, trimmedName))
       }
-      setRenaming(null)
+    } catch (error) {
+      const oldName = target.path.split('/').pop() || target.path
+      setFileError(`Could not rename ${oldName}: ${String(error)}`)
+    } finally {
+      renameSubmittingRef.current = false
     }
   }
 
@@ -607,7 +622,7 @@ function Editor(): React.JSX.Element {
           className="fixed z-50 bg-card/90 backdrop-blur-xl border border-border/50 rounded-2xl shadow-2xl py-2 w-48 transition-all animate-in fade-in zoom-in-95"
           style={{ top: contextMenu.y, left: contextMenu.x }}
         >
-          {contextMenu.file.path.match(/\.(mp4|webm|mkv|mov)$/) && (
+          {contextMenu.file.path.match(/\.(mp4|webm|mkv|mov)$/i) && (
             <button
               onClick={() => {
                 openFile(contextMenu.file as any)

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Search,
   Clock,
@@ -97,6 +97,7 @@ function Flow(): React.JSX.Element {
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   // Inline rename (window.prompt is unsupported in Electron renderers).
   const [renaming, setRenaming] = useState<{ path: string; newName: string } | null>(null)
+  const renameSubmittingRef = useRef(false)
 
   useEffect(() => {
     const loadSettings = async () => {
@@ -463,21 +464,22 @@ function Flow(): React.JSX.Element {
   }
 
   const submitRename = async () => {
-    if (!renaming) return
-    const trimmed = renaming.newName.trim()
-    const oldName = renaming.path.split('/').pop() || ''
-    if (!trimmed || trimmed === nameWithoutExtension(oldName)) {
-      setRenaming(null)
-      return
-    }
-    const newPath = buildRenamePath(renaming.path, trimmed)
+    if (!renaming || renameSubmittingRef.current) return
+    const target = renaming
+    renameSubmittingRef.current = true
+    setRenaming(null)
     try {
-      await window.api.renameFile(renaming.path, newPath)
+      const trimmed = target.newName.trim()
+      const oldName = target.path.split('/').pop() || ''
+      if (!trimmed || trimmed === nameWithoutExtension(oldName)) return
+      const newPath = buildRenamePath(target.path, trimmed)
+      await window.api.renameFile(target.path, newPath)
       await fetchAllFiles()
     } catch (e: any) {
       alert(`Rename failed: ${e?.message || e}`)
+    } finally {
+      renameSubmittingRef.current = false
     }
-    setRenaming(null)
   }
 
   const handleDelete = async (path: string) => {

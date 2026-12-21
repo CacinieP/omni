@@ -5,7 +5,8 @@ import {
   markdownToHtmlSync,
   looksLikeHtml,
   looksLikeMarkdown,
-  noteToEditorHtml
+  noteToEditorHtml,
+  sanitizeHtml
 } from './markdown'
 
 describe('markdown round-trip', () => {
@@ -59,9 +60,28 @@ describe('looksLikeHtml (legacy note detection)', () => {
     expect(looksLikeHtml('<p>hello</p>')).toBe(true)
     expect(looksLikeHtml('<h1>Title</h1><ul><li>x</li></ul>')).toBe(true)
   })
-  it('does not flag real markdown', () => {
+
+  it('does not flag real markdown, comments, autolinks, or fenced HTML code blocks', () => {
     expect(looksLikeHtml('# Title\n\n- item')).toBe(false)
     expect(looksLikeHtml('plain text')).toBe(false)
+    expect(looksLikeHtml('<!-- draft note -->\n# Title\n\n**bold**')).toBe(false)
+    expect(looksLikeHtml('<https://example.com>\n\n# Title')).toBe(false)
+    expect(looksLikeHtml('# Title\n\n```html\n<div>hello</div>\n```\n')).toBe(false)
+    expect(looksLikeHtml('<div align="center">intro</div>\n\n# Heading')).toBe(false)
+  })
+})
+
+describe('sanitizeHtml', () => {
+  it('strips scripts, iframes, inline event handlers, and javascript: links', () => {
+    const dirty =
+      '<p>ok</p><script>alert(1)</script><iframe src="atom://x"></iframe><img src="x" onerror="alert(2)"><a href="javascript:alert(3)">bad</a><img src="atom://Assets/a.png">'
+    const clean = sanitizeHtml(dirty)
+    expect(clean).toContain('<p>ok</p>')
+    expect(clean).toContain('atom://Assets/a.png')
+    expect(clean).not.toMatch(/<script/i)
+    expect(clean).not.toMatch(/<iframe/i)
+    expect(clean).not.toMatch(/onerror/i)
+    expect(clean).not.toMatch(/javascript:/i)
   })
 })
 
@@ -80,11 +100,14 @@ describe('looksLikeMarkdown (paste heuristic)', () => {
 })
 
 describe('noteToEditorHtml', () => {
-  it('passes legacy HTML through untouched', async () => {
+  it('passes legacy HTML through sanitized', async () => {
     const html = '<p>legacy</p>'
     expect(await noteToEditorHtml(html)).toBe(html)
   })
-  it('converts markdown notes to HTML', async () => {
+  it('converts markdown notes (including fenced HTML blocks) to HTML', async () => {
     expect(await noteToEditorHtml('# Hi')).toContain('<h1>')
+    const withHtmlBlock = await noteToEditorHtml('# Guide\n\n```html\n<div>hi</div>\n```\n')
+    expect(withHtmlBlock).toContain('<h1>Guide</h1>')
+    expect(withHtmlBlock).toContain('<pre><code')
   })
 })
