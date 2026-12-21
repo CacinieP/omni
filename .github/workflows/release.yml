@@ -4,7 +4,7 @@ name: Release
 #
 # Triggered ONLY via workflow_dispatch (the GitHub Actions "Run workflow"
 # button) to keep releases opt-in and avoid burning Actions minutes on every
-# tag push. Reuses the same 6 Apple secrets as CacinieP/NetAssist:
+# tag push. Configure the 6 Apple signing/notarization secrets in repo settings:
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, KEYCHAIN_PASSWORD,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 #
@@ -208,9 +208,16 @@ jobs:
 
       - name: Resolve release tag
         id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            echo "value=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            if ! [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release tag format: $INPUT_TAG" >&2
+              exit 1
+            fi
+            echo "value=$INPUT_TAG" >> "$GITHUB_OUTPUT"
           else
             VERSION=$(node -p "require('./package.json').version")
             echo "value=v${VERSION}" >> "$GITHUB_OUTPUT"
@@ -235,7 +242,7 @@ jobs:
           cat release/SHA256SUMS.txt
 
       - name: Create / update GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.tag.outputs.value }}
           name: Omni ${{ steps.tag.outputs.value }}

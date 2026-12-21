@@ -1,8 +1,15 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFile, spawn } from 'child_process'
+import { randomUUID } from 'node:crypto'
+import os from 'node:os'
 import path from 'path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import { app } from 'electron'
+import { assertNotInternalVaultFile, validatePath } from './paths'
+
+const execFileAsync = promisify(execFile)
 
 /**
  * Resolve the Marp CLI entry script.
@@ -85,134 +92,184 @@ export function findChromeExecutable(
   return null
 }
 
+function splitMarkdownTarget(raw: string): { target: string; title: string } {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('<')) {
+    const end = trimmed.indexOf('>')
+    if (end > 0) {
+      return { target: trimmed.slice(1, end).trim(), title: trimmed.slice(end + 1) }
+    }
+  }
+  const titleMatch = /^(\S+)(\s+["'(][\s\S]*)$/.exec(trimmed)
+  if (titleMatch) {
+    return { target: titleMatch[1], title: titleMatch[2] }
+  }
+  return { target: trimmed, title: '' }
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Rewrite vault image references (`atom://` and relative vault paths) into safe
+ * local paths for Marp (PPTX) or Pandoc (DOCX), while preserving `http(s):` and
+ * `data:` URIs and rejecting references outside the vault (#72).
+ */
+export function preprocessExportMarkdown(
+  markdown: string,
+  omniRoot: string,
+  format: 'pptx' | 'docx'
+): string {
+  // Block raw HTML/CSS local file references before handing Markdown to Marp --allow-local-files.
+  if (
+    /(?:src|href)\s*=\s*["']?\s*file:/i.test(markdown) ||
+    /url\(\s*["']?\s*file:/i.test(markdown)
+  ) {
+    throw new Error('Access Denied: Local file:// references are not allowed in exports')
+  }
+
+  return markdown.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (match, alt: string, rawInner: string) => {
+    const { target, title } = splitMarkdownTarget(rawInner)
+    if (!target) return match
+    if (/^(?:https?:|data:)/i.test(target)) return match
+    if (/^file:/i.test(target) || path.isAbsolute(target)) {
+      throw new Error('Access Denied: Local paths outside the vault cannot be exported')
+    }
+
+    const relRaw = target.startsWith('atom://')
+      ? target.slice('atom://'.length).split(/[?#]/)[0]
+      : target.split(/[?#]/)[0]
+    const decodedRel = safeDecode(relRaw)
+    const resolved = validatePath(omniRoot, decodedRel)
+    assertNotInternalVaultFile(omniRoot, resolved)
+
+    const formatted =
+      format === 'pptx' ? pathToFileURL(resolved).href : `<${resolved.replace(/\\/g, '/')}>`
+    return `![${alt}](${formatted}${title})`
+  })
+}
+
+function runChildWithTimeout(
+  cmd: string,
+  args: string[],
+  options: { cwd: string; env?: NodeJS.ProcessEnv },
+  timeoutMs: number,
+  label: string
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, options)
+    let errOut = ''
+    let settled = false
+
+    const finish = (err?: Error): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (err) reject(err)
+      else resolve()
+    }
+
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM')
+      setTimeout(() => child.kill('SIGKILL'), 2000).unref()
+      finish(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`))
+    }, timeoutMs)
+
+    child.stdout?.on('data', (d) => console.log(`${label}: ${d}`))
+    child.stderr?.on('data', (d) => {
+      errOut = (errOut + d.toString()).slice(-4000)
+      console.error(`${label} Err: ${d}`)
+    })
+
+    child.on('close', (code) => {
+      if (code === 0) finish()
+      else
+        finish(
+          new Error(`${label} exited with code ${code}${errOut ? `: ${errOut.slice(-400)}` : ''}`)
+        )
+    })
+    child.on('error', (err) => {
+      finish(new Error(`${label} failed to start (${err.message}).`))
+    })
+  })
+}
+
 export class ExportService {
-  /**
-   * Export Markdown to PPTX using Marp CLI.
-   */
-  static async exportToPptx(markdown: string, outputPath: string, omniRoot: string): Promise<void> {
-    // 0. Preflight: Chrome is required for the PPTX render pipeline.
+  static preflightPptx(): { chrome: string; marpEntry: string } {
     const chrome = findChromeExecutable(process.platform, process.env, app.getPath('home'))
     if (!chrome) {
       throw new Error(
         'PPTX export needs Google Chrome, Chromium or Microsoft Edge installed (it renders the slides). Install one, or set CHROME_PATH to its executable.'
       )
     }
-
-    // 1. Pre-process Markdown: Ensure absolute paths for images
-    const processed = markdown.replace(/!\[(.*?)\]\((.*?)\)/g, (match, alt, imgPath) => {
-      if (!path.isAbsolute(imgPath) && !imgPath.startsWith('http')) {
-        if (imgPath.startsWith('file:///')) return match
-        if (imgPath.startsWith('atom://')) {
-          // Vault-relative media protocol used by snapshots / analyses.
-          return `![${alt}](${path.join(omniRoot, imgPath.slice('atom://'.length))})`
-        }
-        return `![${alt}](${path.join(omniRoot, imgPath)})`
-      }
-      return match
-    })
-
-    // 2. Write temp file next to the output (same volume, user-writable)
-    const tempFile = path.join(path.dirname(outputPath), `temp_export_${Date.now()}.md`)
-    await fs.writeFile(tempFile, processed)
-
-    // 3. Spawn Marp with the bundled Electron binary in Node mode — no shell,
-    // so renderer-supplied paths cannot inject commands.
-    const entry = resolveMarpEntry({
+    const marpEntry = resolveMarpEntry({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
       appPath: app.getAppPath()
     })
-    const args = [entry, tempFile, '-o', outputPath, '--pptx', '--allow-local-files']
+    return { chrome, marpEntry }
+  }
 
-    return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, args, {
-        cwd: omniRoot,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CHROME_PATH: chrome }
-      })
+  static async preflightDocx(): Promise<void> {
+    try {
+      await execFileAsync('pandoc', ['--version'], { timeout: 10000 })
+    } catch {
+      throw new Error(
+        'Pandoc not found. Install it from https://pandoc.org and make sure it is on PATH.'
+      )
+    }
+  }
 
-      child.stdout.on('data', (d) => console.log(`Marp: ${d}`))
-      let errOut = ''
-      child.stderr.on('data', (d) => {
-        errOut += d.toString()
-        console.error(`Marp Err: ${d}`)
-      })
+  /**
+   * Export Markdown to PPTX using Marp CLI.
+   */
+  static async exportToPptx(markdown: string, outputPath: string, omniRoot: string): Promise<void> {
+    const { chrome, marpEntry } = ExportService.preflightPptx()
+    const processed = preprocessExportMarkdown(markdown, omniRoot, 'pptx')
+    const tempFile = path.join(os.tmpdir(), `omni-export-${randomUUID()}.md`)
 
-      const cleanup = async () => {
-        try {
-          await fs.unlink(tempFile)
-        } catch {
-          /* best effort */
-        }
-      }
-
-      child.on('close', async (code) => {
-        await cleanup()
-        if (code === 0) resolve()
-        else
-          reject(
-            new Error(`Marp exited with code ${code}${errOut ? `: ${errOut.slice(-400)}` : ''}`)
-          )
-      })
-
-      child.on('error', async (err) => {
-        await cleanup()
-        reject(err)
-      })
-    })
+    try {
+      await fs.writeFile(tempFile, processed, 'utf8')
+      const args = [marpEntry, tempFile, '-o', outputPath, '--pptx', '--allow-local-files']
+      await runChildWithTimeout(
+        process.execPath,
+        args,
+        {
+          cwd: omniRoot,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CHROME_PATH: chrome }
+        },
+        120_000,
+        'Marp'
+      )
+    } finally {
+      await fs.rm(tempFile, { force: true }).catch(() => {})
+    }
   }
 
   /**
    * Export Markdown to DOCX using Pandoc.
    */
   static async exportToDocx(markdown: string, outputPath: string, omniRoot: string): Promise<void> {
-    // Pre-flight: fail with an actionable message before writing anything
-    const check = spawnSync('pandoc', ['--version'], { encoding: 'utf-8' })
-    if (check.error || check.status !== 0) {
-      throw new Error(
-        'Pandoc not found. Install it from https://pandoc.org and make sure it is on PATH.'
+    await ExportService.preflightDocx()
+    const processed = preprocessExportMarkdown(markdown, omniRoot, 'docx')
+    const tempFile = path.join(os.tmpdir(), `omni-export-${randomUUID()}.md`)
+
+    try {
+      await fs.writeFile(tempFile, processed, 'utf8')
+      await runChildWithTimeout(
+        'pandoc',
+        [tempFile, '-o', outputPath],
+        { cwd: omniRoot },
+        60_000,
+        'Pandoc'
       )
+    } finally {
+      await fs.rm(tempFile, { force: true }).catch(() => {})
     }
-
-    const tempFile = path.join(path.dirname(outputPath), `temp_export_${Date.now()}.md`)
-    await fs.writeFile(tempFile, markdown)
-
-    return new Promise((resolve, reject) => {
-      const child = spawn('pandoc', [tempFile, '-o', outputPath], {
-        cwd: omniRoot
-      })
-
-      let errOut = ''
-      child.stderr.on('data', (d) => {
-        errOut += d.toString()
-        console.error(`Pandoc Err: ${d}`)
-      })
-
-      const cleanup = async () => {
-        try {
-          await fs.unlink(tempFile)
-        } catch {
-          /* best effort */
-        }
-      }
-
-      child.on('close', async (code) => {
-        await cleanup()
-        if (code === 0) resolve()
-        else
-          reject(
-            new Error(
-              `Pandoc exited with code ${code}${errOut ? `: ${errOut.slice(-400)}` : ''}. Ensure pandoc is installed.`
-            )
-          )
-      })
-      child.on('error', async (err) => {
-        await cleanup()
-        reject(
-          new Error(
-            `Pandoc failed to start (${(err as Error).message}). Ensure pandoc is installed.`
-          )
-        )
-      })
-    })
   }
 }

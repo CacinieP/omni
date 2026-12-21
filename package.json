@@ -27,7 +27,6 @@
     "audit:ui-states": "node scripts/ui-audit-states.cjs"
   },
   "dependencies": {
-    "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@marp-team/marp-cli": "^4.2.3",
     "@mozilla/readability": "^0.6.0",

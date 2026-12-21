@@ -25,7 +25,7 @@ import {
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { assetKind, assetUrl } from '../../../shared/assets'
-import { buildRenamePath } from '../lib/rename'
+import { buildRenamePath, nameWithoutExtension } from '../lib/rename'
 import {
   loadWorkspaceAssets,
   openWorkspaceAsset,
@@ -33,6 +33,7 @@ import {
 } from '../lib/workspaceAssets'
 import { ReactReader } from 'react-reader'
 import { cn } from '../lib/utils'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
 
 function Vault(): React.JSX.Element {
@@ -51,10 +52,7 @@ function Vault(): React.JSX.Element {
   const selectedText = clip?.book === readingBook ? clip?.text : null
   const [page, setPage] = useState<{ book: string; location: string | number } | null>(null)
   const [tagFilter, setTagFilter] = useState<string>('')
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('omni-theme')
-    return saved ? saved === 'dark' : true
-  })
+  const [isDarkMode, setIsDarkMode] = useState(readStoredThemeIsDark)
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   const [sortMode, setSortMode] = useState<'date-desc' | 'date-asc' | 'name'>('date-desc')
   const [editingItem, setEditingItem] = useState<string | null>(null)
@@ -62,6 +60,7 @@ function Vault(): React.JSX.Element {
   const [showTagInput, setShowTagInput] = useState<string | null>(null)
   const [newTag, setNewTag] = useState('')
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [analyzingPath, setAnalyzingPath] = useState<string | null>(null)
   // The fullscreen player's own <video>; document.querySelector('video') used
   // to hit the first grid thumbnail instead, so speed buttons did nothing.
   const playerVideoRef = useRef<HTMLVideoElement>(null)
@@ -84,13 +83,15 @@ function Vault(): React.JSX.Element {
   }
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDarkMode)
+    applyThemeClass(isDarkMode)
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
 
-  const toggleTopmost = () => {
-    window.api.windowToggleTopmost()
-    setIsTopmost(!isTopmost)
+  useEffect(() => subscribeThemeSync(setIsDarkMode), [])
+
+  const toggleTopmost = async () => {
+    const next = await window.api.windowToggleTopmost()
+    setIsTopmost(next)
   }
 
   const loadLibrary = async () => {
@@ -182,10 +183,9 @@ function Vault(): React.JSX.Element {
   }
 
   const handleAiAnalysis = async (file: { name: string; path: string }) => {
+    if (analyzingPath) return
+    setAnalyzingPath(file.path)
     try {
-      const btn = document.getElementById(`analyze-${file.path}`)
-      if (btn) btn.style.animation = 'pulse 1s infinite'
-
       const text = await window.api.aiVlmOCR(file.path)
       const noteName =
         file.name.replace(/\.[^/.]+$/, '') +
@@ -196,10 +196,11 @@ function Vault(): React.JSX.Element {
       await window.api.createNote(notePath, content)
       alert(`Analysis complete! Created: ${noteName}`)
 
-      if (btn) btn.style.animation = ''
-      loadLibrary()
+      await loadLibrary()
     } catch (e: any) {
       alert(`Analysis failed: ${e.message}`)
+    } finally {
+      setAnalyzingPath(null)
     }
   }
 
@@ -638,7 +639,7 @@ function Vault(): React.JSX.Element {
                             className="font-bold text-lg leading-tight line-clamp-2"
                             title={note.name}
                           >
-                            {note.name.replace('.md', '')}
+                            {nameWithoutExtension(note.name)}
                           </h3>
                         )}
                         <div className="flex flex-wrap gap-1">
@@ -671,7 +672,7 @@ function Vault(): React.JSX.Element {
                       <button
                         onClick={() => {
                           setEditingItem(note.path)
-                          setRenameValue(note.name.replace('.md', ''))
+                          setRenameValue(nameWithoutExtension(note.name))
                         }}
                         className="p-1.5 bg-card/90 hover:bg-primary hover:text-white rounded-lg shadow-sm border border-border/20"
                       >
@@ -746,6 +747,7 @@ function Vault(): React.JSX.Element {
                     {media.name.match(/\.(mp4|webm|mkv|mov)$/i) ? (
                       <video
                         src={assetUrl(media.path)}
+                        preload="metadata"
                         className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
                       />
                     ) : (
@@ -827,12 +829,15 @@ function Vault(): React.JSX.Element {
                       </button>
                       {media.name.match(/\.(png|jpg|jpeg|webp)$/i) && (
                         <button
-                          id={`analyze-${media.path}`}
+                          disabled={!!analyzingPath}
                           onClick={(e) => {
                             e.stopPropagation()
-                            handleAiAnalysis(media)
+                            void handleAiAnalysis(media)
                           }}
-                          className="p-1.5 bg-black/50 hover:bg-purple-500 text-white rounded-lg backdrop-blur"
+                          className={cn(
+                            'p-1.5 bg-black/50 hover:bg-purple-500 text-white rounded-lg backdrop-blur disabled:opacity-50',
+                            analyzingPath === media.path && 'animate-pulse bg-purple-500'
+                          )}
                           title="AI Analysis"
                         >
                           <ScanText className="w-3 h-3" />
@@ -882,27 +887,29 @@ function Vault(): React.JSX.Element {
             </button>
 
             <div className="relative w-full max-w-7xl aspect-video bg-black rounded-[2.5rem] shadow-[0_64px_128px_-32px_rgba(0,0,0,0.8)] border border-primary/20 overflow-hidden ring-1 ring-white/5 animate-in zoom-in-95 duration-500">
-              <div className="absolute top-6 left-6 z-10 flex flex-wrap max-w-[calc(100%-7rem)] bg-card/30 backdrop-blur-2xl rounded-2xl p-2 border border-border/30 shadow-2xl">
-                {[1, 1.25, 1.5, 2, 2.5, 3].map((rate) => (
-                  <button
-                    key={rate}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setPlaybackRate(rate)
-                      if (playerVideoRef.current) playerVideoRef.current.playbackRate = rate
-                    }}
-                    className={cn(
-                      'px-4 py-2 rounded-xl text-xs font-black transition-all',
-                      playbackRate === rate
-                        ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/30'
-                        : 'text-white/40 hover:text-white'
-                    )}
-                    title={`Set Playback Frequency to ${rate}x`}
-                  >
-                    {rate}x
-                  </button>
-                ))}
-              </div>
+              {playingFile.match(/\.(mp4|webm|mkv|mov)$/i) && (
+                <div className="absolute top-6 left-6 z-10 flex flex-wrap max-w-[calc(100%-7rem)] bg-card/30 backdrop-blur-2xl rounded-2xl p-2 border border-border/30 shadow-2xl">
+                  {[1, 1.25, 1.5, 2, 2.5, 3].map((rate) => (
+                    <button
+                      key={rate}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setPlaybackRate(rate)
+                        if (playerVideoRef.current) playerVideoRef.current.playbackRate = rate
+                      }}
+                      className={cn(
+                        'px-4 py-2 rounded-xl text-xs font-black transition-all',
+                        playbackRate === rate
+                          ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/30'
+                          : 'text-white/40 hover:text-white'
+                      )}
+                      title={`Set Playback Frequency to ${rate}x`}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {failedFile === playingFile ? (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-card text-muted-foreground gap-6">

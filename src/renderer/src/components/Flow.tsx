@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Search,
   Clock,
@@ -32,6 +32,14 @@ import {
   openWorkspaceAsset,
   type WorkspaceAsset
 } from '../lib/workspaceAssets'
+import {
+  escapeMarkdownCell,
+  formatLocalDate,
+  formatLocalTime,
+  splitMarkdownTableRow,
+  unescapeMarkdownCell
+} from '../../../shared/pomodoro'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -89,33 +97,49 @@ function Flow(): React.JSX.Element {
     () => (localStorage.getItem('omni-lens-audio') as any) || 'mic'
   )
   const [appRoot, setAppRoot] = useState('')
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('omni-theme')
-    return saved ? saved === 'dark' : true
-  })
+  const [isDarkMode, setIsDarkMode] = useState(readStoredThemeIsDark)
   const [isTopmost, setIsTopmost] = useState(false)
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   // Inline rename (window.prompt is unsupported in Electron renderers).
   const [renaming, setRenaming] = useState<{ path: string; newName: string } | null>(null)
+  const renameSubmittingRef = useRef(false)
 
-  useEffect(() => {
-    const loadSettings = async () => {
-      const pSettings = await window.api.pomodoroGetSettings()
-      if (pSettings) setPomodoroSettings({ ...pSettings, focusGoal: pSettings.focusGoal ?? 120 })
-      const aSettings = await window.api.aiGetSettings()
-      if (aSettings) setAiSettings(aSettings)
-      const top = await window.api.windowIsTopmost()
-      setIsTopmost(top)
-      const root = await window.api.appGetRoot()
-      setAppRoot(root)
-    }
-    loadSettings()
+  const aiSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingAiPayloadRef = useRef<Record<string, any> | null>(null)
+
+  const loadSettings = useCallback(async () => {
+    const pSettings = await window.api.pomodoroGetSettings()
+    if (pSettings) setPomodoroSettings({ ...pSettings, focusGoal: pSettings.focusGoal ?? 120 })
+    const aSettings = await window.api.aiGetSettings()
+    if (aSettings) setAiSettings(aSettings)
+    const top = await window.api.windowIsTopmost()
+    setIsTopmost(top)
+    const root = await window.api.appGetRoot()
+    setAppRoot(root)
   }, [])
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDarkMode)
+    void loadSettings()
+  }, [loadSettings])
+
+  useEffect(() => {
+    return () => {
+      if (aiSaveTimerRef.current) {
+        clearTimeout(aiSaveTimerRef.current)
+        if (pendingAiPayloadRef.current) {
+          void window.api.aiUpdateSettings(pendingAiPayloadRef.current)
+          pendingAiPayloadRef.current = null
+        }
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    applyThemeClass(isDarkMode)
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
+
+  useEffect(() => subscribeThemeSync(setIsDarkMode), [])
 
   const [allFiles, setAllFiles] = useState<WorkspaceAsset[]>([])
 
@@ -160,7 +184,31 @@ function Flow(): React.JSX.Element {
     await window.api.pomodoroUpdateSettings(newSettings)
   }
 
-  const saveAiSettings = async (section: keyof typeof aiSettings, updates: any) => {
+  const flushAiSettingsSave = useCallback(async () => {
+    if (aiSaveTimerRef.current) {
+      clearTimeout(aiSaveTimerRef.current)
+      aiSaveTimerRef.current = null
+    }
+    const payload = pendingAiPayloadRef.current
+    if (!payload) return
+    pendingAiPayloadRef.current = null
+    await window.api.aiUpdateSettings(payload)
+    // Refresh key status in case changing endpoint URL changed the bound origin
+    const fresh = await window.api.aiGetSettings()
+    if (fresh) {
+      setAiSettings((st) => ({
+        ...st,
+        vlm: { ...st.vlm, hasKey: fresh.vlm.hasKey, keyHint: fresh.vlm.keyHint },
+        text: { ...st.text, hasKey: fresh.text.hasKey, keyHint: fresh.text.keyHint }
+      }))
+    }
+  }, [])
+
+  const saveAiSettings = async (
+    section: keyof typeof aiSettings,
+    updates: any,
+    immediate = false
+  ) => {
     const newSettings = {
       ...aiSettings,
       [section]: { ...(aiSettings[section] as any), ...updates }
@@ -177,7 +225,15 @@ function Flow(): React.JSX.Element {
         delete payload[s].keyHint
       }
     }
-    await window.api.aiUpdateSettings(payload)
+    pendingAiPayloadRef.current = payload
+    if (immediate) {
+      await flushAiSettingsSave()
+      return
+    }
+    if (aiSaveTimerRef.current) clearTimeout(aiSaveTimerRef.current)
+    aiSaveTimerRef.current = setTimeout(() => {
+      void flushAiSettingsSave()
+    }, 300)
   }
 
   // Persist the write-only API key on blur (not per keystroke), then refresh
@@ -186,6 +242,7 @@ function Flow(): React.JSX.Element {
   const saveApiKey = async (section: 'vlm' | 'text') => {
     const key = keyDrafts[section]
     if (!key) return
+    await flushAiSettingsSave()
     await window.api.aiUpdateSettings({ [section]: { apiKey: key } })
     const fresh = await window.api.aiGetSettings()
     if (fresh) {
@@ -207,6 +264,7 @@ function Flow(): React.JSX.Element {
   const detectModels = async (section: 'vlm' | 'text') => {
     setModelDetect((s) => ({ ...s, [section]: { loading: true } }))
     try {
+      await flushAiSettingsSave()
       const models = await window.api.aiListModels(section)
       setModelDetect((s) => ({ ...s, [section]: { models } }))
     } catch (e: any) {
@@ -236,7 +294,7 @@ function Flow(): React.JSX.Element {
             {state.models.map((m) => (
               <button
                 key={m}
-                onClick={() => saveAiSettings(section, { modelName: m })}
+                onClick={() => void saveAiSettings(section, { modelName: m }, true)}
                 className={cn(
                   'w-full text-left px-2 py-1.5 text-[10px] font-mono truncate transition-colors',
                   currentModel === m
@@ -271,9 +329,9 @@ function Flow(): React.JSX.Element {
     }
   }
 
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     try {
-      const content = await window.api.readFile('Logs/Pomodoro.md')
+      const content = (await window.api.readNote('Logs/Pomodoro.md', true)) ?? ''
       const lines = content.split('\n')
       const parsed: { day: string; sessions: any[] }[] = []
       let currentDay: any = null
@@ -281,43 +339,43 @@ function Flow(): React.JSX.Element {
         if (line.startsWith('## ')) {
           currentDay = { day: line.replace('## ', '').trim(), sessions: [] }
           parsed.push(currentDay)
-        } else if (line.startsWith('| ') && !line.includes('| Start |')) {
-          const parts = line.split('|').map((p) => p.trim())
+        } else if (line.startsWith('| ') && !line.includes('| Start |') && !line.includes(':---')) {
+          const parts = splitMarkdownTableRow(line)
           if (parts.length >= 7) {
             // New format with Tags
             currentDay?.sessions.push({
               start: parts[1],
               end: parts[2],
-              task: parts[3],
-              tags: parts[4],
+              task: unescapeMarkdownCell(parts[3]),
+              tags: unescapeMarkdownCell(parts[4]),
               duration: parts[5],
-              review: parts[6]
+              review: unescapeMarkdownCell(parts[6])
             })
           } else if (parts.length >= 6) {
             // Old format without Tags
             currentDay?.sessions.push({
               start: parts[1],
               end: parts[2],
-              task: parts[3],
+              task: unescapeMarkdownCell(parts[3]),
               tags: '',
               duration: parts[4],
-              review: parts[5]
+              review: unescapeMarkdownCell(parts[5])
             })
           }
         }
       }
       setHistory(parsed.reverse())
     } catch (e) {
-      console.error('No history found', e)
+      console.error('Failed to load Pomodoro history', e)
     }
-  }
-
-  useEffect(() => {
-    loadHistory()
   }, [])
 
+  useEffect(() => {
+    void loadHistory()
+  }, [loadHistory])
+
   const stats = React.useMemo(() => {
-    const today = new Date().toISOString().split('T')[0]
+    const today = formatLocalDate(new Date())
     const todayHistory = history.find((h) => h.day === today)
     const minutes = todayHistory
       ? todayHistory.sessions.reduce((acc, s) => {
@@ -352,21 +410,19 @@ function Flow(): React.JSX.Element {
   ) => {
     const startDate = new Date(start)
     const endDate = new Date(end)
-    const formatClock = (d: Date) =>
-      d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-    const formatDate = (d: Date) => d.toISOString().split('T')[0]
-    const day = formatDate(startDate)
-    const startTimeStr = formatClock(startDate)
-    const endTimeStr = formatClock(endDate)
+    const day = formatLocalDate(startDate)
+    const startTimeStr = formatLocalTime(startDate)
+    const endTimeStr = formatLocalTime(endDate)
     const duration = Math.round((end - start) / 60000)
     const logPath = 'Logs/Pomodoro.md'
-    let content = ''
-    try {
-      content = await window.api.readFile(logPath)
-    } catch {
-      content = '# Pomodoro Logs\n'
-    }
-    const newEntry = `| ${startTimeStr} | ${endTimeStr} | ${task} | ${tags} | ${duration}m | ${review || '-'} |`
+    // readNote(_, true) returns null ONLY on ENOENT and throws on real I/O errors
+    // so a transient read error can never overwrite the existing history (#73).
+    const existing = await window.api.readNote(logPath, true)
+    let content = existing ?? '# Pomodoro Logs\n'
+    const safeTask = escapeMarkdownCell(task || 'Focus Task')
+    const safeTags = escapeMarkdownCell(tags || '')
+    const safeReview = escapeMarkdownCell(review || '-')
+    const newEntry = `| ${startTimeStr} | ${endTimeStr} | ${safeTask} | ${safeTags} | ${duration}m | ${safeReview} |`
     const dayHeader = `## ${day}`
     if (!content.includes(dayHeader)) {
       content += `\n${dayHeader}\n| Start | End | Event | Tags | Duration | Habit Review |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n${newEntry}\n`
@@ -389,38 +445,34 @@ function Flow(): React.JSX.Element {
   const submitReview = async () => {
     const logPath = 'Logs/Pomodoro.md'
     try {
-      const content = await window.api.readFile(logPath)
-      const lines = content.split('\n')
-      for (let i = lines.length - 1; i >= 0; i--) {
-        // Match approximate line content to find the entry to update
-        if (
-          lines[i].includes(`| ${reviewMode.task} |`) &&
-          lines[i].includes(`| ${reviewMode.duration}m |`)
-        ) {
-          // We need to robustly replace the line.
-          // Construct the expected new line
-          // Wait, we don't have start/end time here easily unless we stored it in reviewMode or passed it.
-          // But we can just replace the review part and tags part if we are careful.
-          // Let's simpler: Reconstruct the line based on parts.
-          const parts = lines[i].split('|')
-          if (parts.length >= 7) {
-            // Update Tags (index 4) and Review (index 6)
-            parts[4] = ` ${reviewMode.tags} `
-            parts[6] = ` ${habitNotes || 'Completed'} `
-            lines[i] = parts.join('|')
-            break
-          } else if (parts.length >= 6) {
-            // Old format upgrade? Or just fail safe.
-            // let's try to upgrade it to new format if possible, but might be messy.
-            // Just update review for now if old format.
-            parts[5] = ` ${habitNotes || 'Completed'} `
-            lines[i] = parts.join('|')
-            break
+      const content = await window.api.readNote(logPath, true)
+      if (content !== null) {
+        const lines = content.split('\n')
+        const expectedTask = escapeMarkdownCell(reviewMode.task || 'Focus Task')
+        const safeTags = escapeMarkdownCell(reviewMode.tags || '')
+        const safeReview = escapeMarkdownCell(habitNotes || 'Completed')
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (
+            lines[i].startsWith('| ') &&
+            lines[i].includes(`| ${expectedTask} |`) &&
+            lines[i].includes(`| ${reviewMode.duration}m |`)
+          ) {
+            const parts = splitMarkdownTableRow(lines[i])
+            if (parts.length >= 7) {
+              parts[4] = safeTags
+              parts[6] = safeReview
+              lines[i] = `| ${parts.slice(1, 7).join(' | ')} |`
+              break
+            } else if (parts.length >= 6) {
+              parts[5] = safeReview
+              lines[i] = `| ${parts.slice(1, 6).join(' | ')} |`
+              break
+            }
           }
         }
+        await window.api.writeFile(logPath, lines.join('\n'))
+        await loadHistory()
       }
-      await window.api.writeFile(logPath, lines.join('\n'))
-      await loadHistory()
     } catch (e) {
       console.error('Failed to update review', e)
     }
@@ -463,21 +515,22 @@ function Flow(): React.JSX.Element {
   }
 
   const submitRename = async () => {
-    if (!renaming) return
-    const trimmed = renaming.newName.trim()
-    const oldName = renaming.path.split('/').pop() || ''
-    if (!trimmed || trimmed === nameWithoutExtension(oldName)) {
-      setRenaming(null)
-      return
-    }
-    const newPath = buildRenamePath(renaming.path, trimmed)
+    if (!renaming || renameSubmittingRef.current) return
+    const target = renaming
+    renameSubmittingRef.current = true
+    setRenaming(null)
     try {
-      await window.api.renameFile(renaming.path, newPath)
+      const trimmed = target.newName.trim()
+      const oldName = target.path.split('/').pop() || ''
+      if (!trimmed || trimmed === nameWithoutExtension(oldName)) return
+      const newPath = buildRenamePath(target.path, trimmed)
+      await window.api.renameFile(target.path, newPath)
       await fetchAllFiles()
     } catch (e: any) {
       alert(`Rename failed: ${e?.message || e}`)
+    } finally {
+      renameSubmittingRef.current = false
     }
-    setRenaming(null)
   }
 
   const handleDelete = async (path: string) => {
@@ -999,9 +1052,12 @@ function Flow(): React.JSX.Element {
                           const picked = await window.api.appPickRoot()
                           if (!picked) return
                           try {
+                            await flushAiSettingsSave()
                             const applied = await window.api.appSetRoot(picked)
                             setAppRoot(applied)
-                            await fetchAllFiles()
+                            setModelDetect({ vlm: {}, text: {} })
+                            setKeyDrafts({})
+                            await Promise.all([fetchAllFiles(), loadSettings(), loadHistory()])
                           } catch (e: any) {
                             alert(`Could not switch data directory: ${e?.message || e}`)
                           }
@@ -1030,7 +1086,7 @@ function Flow(): React.JSX.Element {
                           // offer options that silently record the mic instead.
                           const systemUnsupported =
                             (mode === 'system' || mode === 'mixed') &&
-                            window.electron?.process?.platform !== 'win32'
+                            window.api.platform !== 'win32'
                           return (
                             <button
                               key={mode}
@@ -1059,7 +1115,7 @@ function Flow(): React.JSX.Element {
                       </div>
                       <p className="text-[10px] text-muted-foreground">
                         Select which audio source should be captured during Lens screen recordings.
-                        {window.electron?.process?.platform !== 'win32' && (
+                        {window.api.platform !== 'win32' && (
                           <>
                             {' '}
                             System/mixed are disabled here: macOS/Linux cannot capture system audio
@@ -1082,7 +1138,8 @@ function Flow(): React.JSX.Element {
                           title="OpenAI-compatible base URL, e.g. https://api.openai.com/v1"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={aiSettings.vlm.url}
-                          onChange={(e) => saveAiSettings('vlm', { url: e.target.value })}
+                          onChange={(e) => void saveAiSettings('vlm', { url: e.target.value })}
+                          onBlur={() => void flushAiSettingsSave()}
                         />
                         <input
                           placeholder={
@@ -1142,7 +1199,8 @@ function Flow(): React.JSX.Element {
                           title="OpenAI-compatible base URL, e.g. https://api.openai.com/v1"
                           className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50"
                           value={aiSettings.text.url}
-                          onChange={(e) => saveAiSettings('text', { url: e.target.value })}
+                          onChange={(e) => void saveAiSettings('text', { url: e.target.value })}
+                          onBlur={() => void flushAiSettingsSave()}
                         />
                         <input
                           placeholder={
@@ -1190,20 +1248,68 @@ function Flow(): React.JSX.Element {
                       <label className="text-[10px] font-bold text-muted-foreground uppercase">
                         ASR (whisper.cpp)
                       </label>
-                      <input
-                        placeholder="Engine path (absolute path to whisper.cpp executable)"
-                        title="Whisper engine executable"
-                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
-                        value={aiSettings.asr.enginePath}
-                        onChange={(e) => saveAiSettings('asr', { enginePath: e.target.value })}
-                      />
-                      <input
-                        placeholder="Model path (optional, e.g. models/ggml-base.bin)"
-                        title="Whisper model file, passed via -m"
-                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
-                        value={aiSettings.asr.modelPath}
-                        onChange={(e) => saveAiSettings('asr', { modelPath: e.target.value })}
-                      />
+                      <div className="flex items-center gap-2 mb-2">
+                        <input
+                          readOnly
+                          placeholder="Engine path (pick whisper.cpp executable)"
+                          title="Whisper engine executable (stored locally outside the vault)"
+                          className="flex-1 min-w-0 bg-input border border-border rounded px-3 py-2 text-xs outline-none text-muted-foreground font-mono"
+                          value={aiSettings.asr.enginePath}
+                        />
+                        <button
+                          onClick={async () => {
+                            const picked = await window.api.aiPickAsrPath('engine')
+                            if (picked) {
+                              setAiSettings((st) => ({
+                                ...st,
+                                asr: { ...st.asr, enginePath: picked }
+                              }))
+                            }
+                          }}
+                          className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider rounded border border-border/50 hover:border-primary/50 hover:text-primary transition-colors shrink-0"
+                        >
+                          Browse
+                        </button>
+                        {aiSettings.asr.enginePath && (
+                          <button
+                            onClick={() => void saveAiSettings('asr', { enginePath: '' }, true)}
+                            className="px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors shrink-0"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mb-2">
+                        <input
+                          readOnly
+                          placeholder="Model path (optional, e.g. ggml-base.bin)"
+                          title="Whisper model file, passed via -m (stored locally outside the vault)"
+                          className="flex-1 min-w-0 bg-input border border-border rounded px-3 py-2 text-xs outline-none text-muted-foreground font-mono"
+                          value={aiSettings.asr.modelPath}
+                        />
+                        <button
+                          onClick={async () => {
+                            const picked = await window.api.aiPickAsrPath('model')
+                            if (picked) {
+                              setAiSettings((st) => ({
+                                ...st,
+                                asr: { ...st.asr, modelPath: picked }
+                              }))
+                            }
+                          }}
+                          className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider rounded border border-border/50 hover:border-primary/50 hover:text-primary transition-colors shrink-0"
+                        >
+                          Browse
+                        </button>
+                        {aiSettings.asr.modelPath && (
+                          <button
+                            onClick={() => void saveAiSettings('asr', { modelPath: '' }, true)}
+                            className="px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors shrink-0"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
                       <input
                         placeholder="Language (optional, e.g. zh)"
                         title="Language hint passed via -l"

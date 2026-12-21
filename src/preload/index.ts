@@ -1,6 +1,5 @@
 import type { ImportTarget } from '../shared/assets'
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 
 // Single source of truth for the renderer-facing API types. env.d.ts and
 // preload/index.d.ts both re-export IApi instead of redeclaring it.
@@ -62,6 +61,7 @@ function readNote(path: string, allowMissing = false): Promise<string | null> {
 }
 
 const api = {
+  platform: process.platform,
   openEditor: () => ipcRenderer.send('window:open-editor'),
   openVault: (path?: string) => ipcRenderer.send('window:open-vault', path),
   openPdf: (path: string) => ipcRenderer.invoke('fs:open-pdf', path) as Promise<void>,
@@ -103,6 +103,24 @@ const api = {
       displayId: string
     } | null>,
   lensEndAreaSelect: () => ipcRenderer.invoke('lens:end-area-select'),
+  lensSetIgnoreMouseEvents: (ignore: boolean) => ipcRenderer.send('lens:set-ignore-mouse', ignore),
+  lensSetRecording: (active: boolean) => ipcRenderer.send('lens:set-recording', active),
+  onLensFlushRequested: (flush: () => Promise<boolean>) => {
+    const listener = async (): Promise<void> => {
+      let ok = false
+      try {
+        ok = await flush()
+      } catch (error) {
+        console.error('Lens recording flush failed', error)
+      } finally {
+        ipcRenderer.send('lens:flush-result', ok)
+      }
+    }
+    ipcRenderer.on('lens:flush-request', listener)
+    return () => {
+      ipcRenderer.removeListener('lens:flush-request', listener)
+    }
+  },
   getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir) as Promise<FileEntry[]>,
   readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),
   readNote,
@@ -134,6 +152,8 @@ const api = {
     ipcRenderer.invoke('pomodoro:update-settings', settings) as Promise<boolean>,
   aiGetSettings: () => ipcRenderer.invoke('ai:get-settings') as Promise<AiSettingsView>,
   aiUpdateSettings: (settings: any) => ipcRenderer.invoke('ai:update-settings', settings),
+  aiPickAsrPath: (kind: 'engine' | 'model') =>
+    ipcRenderer.invoke('ai:pick-asr-path', kind) as Promise<string | false>,
   aiListModels: (section: 'vlm' | 'text') => ipcRenderer.invoke('ai:list-models', section),
   aiVlmOCR: (filePath: string) => ipcRenderer.invoke('ai:vlm-ocr', filePath),
   aiAsrTranscribe: (videoPath: string) => ipcRenderer.invoke('ai:asr-transcribe', videoPath),
@@ -163,14 +183,11 @@ const api = {
 
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
   // @ts-ignore (define in dts)
   window.api = api
 }

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Editor } from '@tiptap/react'
 import {
   ArrowDown,
@@ -38,25 +38,53 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
 
   // State
   const [currentIndex, setCurrentIndex] = useState(-1)
+  const [debouncedTerm, setDebouncedTerm] = useState('')
+
+  useEffect(() => {
+    if (!isRegex) {
+      setDebouncedTerm(searchTerm)
+      return
+    }
+    const timer = setTimeout(() => setDebouncedTerm(searchTerm), 150)
+    return () => clearTimeout(timer)
+  }, [searchTerm, isRegex])
+
+  const activeSearchTerm = isRegex ? debouncedTerm : searchTerm
+
+  // Detect obvious nested-quantifier ReDoS patterns before compiling user regex (#71).
+  const regexWarning = useMemo<string>(() => {
+    if (!isRegex || !activeSearchTerm) return ''
+    if (activeSearchTerm.length > 200) return 'Regex too long (max 200 chars)'
+    if (/\([^)]*[+*][^)]*\)[+*{]/.test(activeSearchTerm)) {
+      return 'Unsafe nested quantifier regex blocked'
+    }
+    try {
+      new RegExp(activeSearchTerm)
+      return ''
+    } catch {
+      return 'Invalid regular expression'
+    }
+  }, [isRegex, activeSearchTerm])
 
   // Results are derived from the document + query, not synced via an effect
   // (avoids cascading renders and the set-state-in-effect pitfall).
   const results = useMemo<SearchResult[]>(() => {
-    if ((!editor && !source) || !searchTerm) return []
+    if ((!editor && !source) || !activeSearchTerm || regexWarning) return []
     try {
       const matches: SearchResult[] = []
 
       const flags = caseSensitive ? 'g' : 'gi'
-      let pattern = searchTerm
+      let pattern = activeSearchTerm
       if (!isRegex) {
         pattern = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        if (wholeWord) pattern = `\\b${pattern}\\b`
       }
+      if (wholeWord) pattern = `\\b(?:${pattern})\\b`
       const regex = new RegExp(pattern, flags)
 
       const scan = (text: string, pos: number) => {
         let match
         while ((match = regex.exec(text)) !== null) {
+          if (matches.length >= 10000) break
           // Zero-length matches (e.g. "a*") must advance manually or the
           // loop never terminates.
           if (match[0].length === 0) {
@@ -83,7 +111,8 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- doc.content identity tracks edits
   }, [
     editor,
-    searchTerm,
+    activeSearchTerm,
+    regexWarning,
     caseSensitive,
     wholeWord,
     isRegex,
@@ -117,7 +146,11 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
     const match = results[safeIndex]
     if (source)
       source.change(source.text.slice(0, match.from) + replaceTerm + source.text.slice(match.to))
-    else editor?.commands.insertContentAt({ from: match.from, to: match.to }, replaceTerm)
+    else
+      editor?.commands.command(({ tr, dispatch }) => {
+        if (dispatch) tr.insertText(replaceTerm, match.from, match.to)
+        return true
+      })
     // Selection will update automatically, causing re-search
   }
 
@@ -155,7 +188,10 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              onClose()
+            } else if (e.key === 'Enter') {
               e.preventDefault()
               if (e.shiftKey) prev()
               else next()
@@ -234,8 +270,14 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
       {/* Footer / Status */}
       <div className="flex justify-between items-center text-xs text-zinc-500">
         <div className="flex items-center gap-2">
-          <span className={results.length > 0 ? 'text-zinc-300' : ''}>
-            {results.length === 0 ? 'No results' : `${safeIndex + 1} of ${results.length}`}
+          <span
+            className={regexWarning ? 'text-red-400' : results.length > 0 ? 'text-zinc-300' : ''}
+          >
+            {regexWarning
+              ? regexWarning
+              : results.length === 0
+                ? 'No results'
+                : `${safeIndex + 1} of ${results.length}`}
           </span>
         </div>
 

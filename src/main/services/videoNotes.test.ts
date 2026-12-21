@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { assertVideoRenameAllowed, videoNoteContext } from './videoNotes'
+import { assertVideoRenameAllowed, cleanupVideoNotes, videoNoteContext } from './videoNotes'
 import { readNoteFile, saveNoteFile } from './noteFiles'
 
 let root: string
@@ -95,5 +95,16 @@ describe('video note associations', () => {
     await expect(assertVideoRenameAllowed(root, 'Library/a.mp4', 'Library/c.mp4')).rejects.toThrow(
       ctx.notePath
     )
+  })
+
+  it('cleans up dedicated VideoNotes directory when a video is deleted while leaving legacy files intact', async () => {
+    await file('Library/clip.mp4')
+    await file('Assets/clip/legacy.png', 'old')
+    const ctx = await videoNoteContext(root, 'Library/clip.mp4')
+    await file(ctx.notePath, 'private notes')
+    await file(`${ctx.assetFolder}/Snap-1.png`, 'snap')
+    await cleanupVideoNotes(root, 'Library/clip.mp4')
+    await expect(readFile(join(root, ctx.notePath))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(root, 'Assets/clip/legacy.png'), 'utf8')).toBe('old')
   })
 })

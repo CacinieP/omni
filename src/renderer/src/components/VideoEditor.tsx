@@ -26,6 +26,12 @@ import { markdownPasteHandler } from '../lib/markdown'
 
 import type { VideoNoteContext } from '../../../preload'
 import { assetUrl } from '../../../shared/assets'
+import {
+  VIDEO_TIMESTAMP_RE,
+  formatVideoTime,
+  parseStandaloneTimestamp,
+  parseVideoTimestampMatch
+} from '../lib/videoTime'
 
 interface VideoEditorProps {
   context: VideoNoteContext
@@ -107,8 +113,13 @@ export function VideoEditor({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isTyping = document.activeElement?.closest('.ProseMirror')
-      if (isTyping && !e.altKey) return
+      const activeEl = document.activeElement as HTMLElement | null
+      if (activeEl) {
+        const tag = activeEl.tagName
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+        if (activeEl.closest('.ProseMirror') && !e.altKey) return
+        if (activeEl.isContentEditable && !activeEl.closest('.ProseMirror')) return
+      }
 
       if (e.key === ' ') {
         e.preventDefault()
@@ -117,7 +128,7 @@ export function VideoEditor({
       if (e.key === 'ArrowLeft') {
         if (videoRef.current) {
           e.preventDefault()
-          videoRef.current.currentTime -= 5
+          videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5)
         }
       }
       if (e.key === 'ArrowRight') {
@@ -148,19 +159,10 @@ export function VideoEditor({
     loadSnapshots()
   }, [assetFolder, legacyAssetFolder])
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (videoRef.current) {
-        setCurrentTime(videoRef.current.currentTime)
-      }
-    }, 500)
-    return () => clearInterval(interval)
-  }, [])
-
   const seekTo = (seconds: number) => {
-    if (videoRef.current) {
+    if (videoRef.current && Number.isFinite(seconds) && seconds >= 0) {
       videoRef.current.currentTime = seconds
-      videoRef.current.play()
+      void videoRef.current.play().catch(() => {})
       setIsPlaying(true)
     }
   }
@@ -169,7 +171,8 @@ export function VideoEditor({
     if (!editor) return
 
     const handleLinkClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
+      const target = e.target as HTMLElement | null
+      if (!target) return
       const anchor = target.closest('a')
       if (anchor) {
         const href = anchor.getAttribute('href')
@@ -180,19 +183,18 @@ export function VideoEditor({
         }
       }
 
-      const text = target.innerText
-      const tsMatch = text.match(/\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/)
-      if (tsMatch) {
-        const h = tsMatch[1] ? parseInt(tsMatch[1]) : 0
-        const m = parseInt(tsMatch[2])
-        const s = parseInt(tsMatch[3])
-        seekTo(h * 3600 + m * 60 + s)
+      // Only jump on standalone timestamp badges, never when clicking prose or
+      // empty whitespace inside the ProseMirror container (#74).
+      if (target.classList.contains('ProseMirror')) return
+      const standalone = parseStandaloneTimestamp(target.textContent || '')
+      if (standalone !== null) {
+        seekTo(standalone)
       }
     }
-    const editorDom = document.querySelector('.ProseMirror')
-    if (editorDom) editorDom.addEventListener('click', handleLinkClick as any)
+    const editorDom = editor.view.dom
+    editorDom.addEventListener('click', handleLinkClick)
     return () => {
-      if (editorDom) editorDom.removeEventListener('click', handleLinkClick as any)
+      editorDom.removeEventListener('click', handleLinkClick)
     }
   }, [editor])
 
@@ -204,11 +206,10 @@ export function VideoEditor({
     editor.state.doc.descendants((node) => {
       const text = node.isText ? node.text : node.textContent
       if (!text) return
-      const re = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g
+      const re = new RegExp(VIDEO_TIMESTAMP_RE.source, 'g')
       let m: RegExpExecArray | null
       while ((m = re.exec(text)) !== null) {
-        const h = m[1] ? parseInt(m[1], 10) : 0
-        const t = h * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10)
+        const t = parseVideoTimestampMatch(m)
         if (seen.has(t)) continue
         seen.add(t)
         const before = text.slice(0, m.index).trim()
@@ -220,11 +221,7 @@ export function VideoEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editor identity is stable; doc identity changes per transaction and is the actual recompute trigger
   }, [editor, editor?.state.doc])
 
-  const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60)
-    const s = Math.floor(seconds % 60)
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-  }
+  const formatTime = formatVideoTime
 
   const insertTimestamp = () => {
     if (!editor || !videoRef.current) return
@@ -277,6 +274,10 @@ export function VideoEditor({
   const takeScreenshot = async () => {
     if (!videoRef.current) return
     const video = videoRef.current
+    if (!video.videoWidth || !video.videoHeight) {
+      setAiNotice('Video frame is not ready yet.')
+      return
+    }
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d')
     if (!ctx) return
@@ -297,7 +298,7 @@ export function VideoEditor({
       const videoRatio = videoWidth / videoHeight
       const clientRatio = clientWidth / clientHeight
 
-      let displayWidth, displayHeight, xOffset, yOffset
+      let displayWidth: number, displayHeight: number, xOffset: number, yOffset: number
       if (clientRatio > videoRatio) {
         displayHeight = clientHeight
         displayWidth = displayHeight * videoRatio
@@ -313,14 +314,20 @@ export function VideoEditor({
       const scaleX = videoWidth / displayWidth
       const scaleY = videoHeight / displayHeight
 
-      const cropX = (x - xOffset) * scaleX
-      const cropY = (y - yOffset) * scaleY
-      const cropW = width * scaleX
-      const cropH = height * scaleY
+      // Clamp selection rectangle into actual video bounds (exclude letterbox bars)
+      const rawLeft = (x - xOffset) * scaleX
+      const rawTop = (y - yOffset) * scaleY
+      const rawRight = rawLeft + width * scaleX
+      const rawBottom = rawTop + height * scaleY
+      const cropX = Math.max(0, Math.min(videoWidth, rawLeft))
+      const cropY = Math.max(0, Math.min(videoHeight, rawTop))
+      const cropW = Math.max(0, Math.min(videoWidth, rawRight) - cropX)
+      const cropH = Math.max(0, Math.min(videoHeight, rawBottom) - cropY)
+      if (cropW < 2 || cropH < 2) return
 
-      canvas.width = cropW
-      canvas.height = cropH
-      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH)
+      canvas.width = Math.round(cropW)
+      canvas.height = Math.round(cropH)
+      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height)
     } else {
       canvas.width = video.videoWidth
       canvas.height = video.videoHeight
@@ -329,17 +336,21 @@ export function VideoEditor({
 
     canvas.toBlob(async (blob) => {
       if (!blob) return
-      const buffer = await blob.arrayBuffer()
-      const fileName = `${assetFolder}/Snap-${Date.now()}.png`
-      await window.api.writeBuffer(fileName, buffer)
-      setSnapshots((prev) => [fileName, ...prev])
-      setSnapshotTimes((prev) => ({ ...prev, [fileName]: video.currentTime }))
-      if (editor) {
-        editor.commands.insertContent(
-          `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="${assetUrl(fileName)}" alt="Snapshot" class="w-full" /><p class="text-[10px] font-mono text-muted-foreground mt-2">SNAPSHOT [${formatTime(video.currentTime)}]</p></div>\n`
-        )
+      try {
+        const buffer = await blob.arrayBuffer()
+        const fileName = `${assetFolder}/Snap-${Date.now()}.png`
+        await window.api.writeBuffer(fileName, buffer)
+        setSnapshots((prev) => [fileName, ...prev])
+        setSnapshotTimes((prev) => ({ ...prev, [fileName]: video.currentTime }))
+        if (editor && !editor.isDestroyed) {
+          editor.commands.insertContent(
+            `\n<div class="my-6 rounded-[2rem] overflow-hidden border-2 border-primary/20 shadow-2xl"><img src="${assetUrl(fileName)}" alt="Snapshot" class="w-full" /><p class="text-[10px] font-mono text-muted-foreground mt-2">SNAPSHOT [${formatTime(video.currentTime)}]</p></div>\n`
+          )
+        }
+        setSelection(null)
+      } catch (err: any) {
+        setAiNotice(`Snapshot save failed: ${err?.message || String(err)}`)
       }
-      setSelection(null)
     }, 'image/png')
   }
   const updatePlaybackRate = (rate: number) => {
@@ -351,14 +362,26 @@ export function VideoEditor({
     setAsrLoading(true)
     try {
       const text = await window.api.aiAsrTranscribe(videoPath)
-      if (editor) {
+      if (editor && !editor.isDestroyed) {
         const timestamp = formatTime(videoRef.current?.currentTime ?? 0)
+        const lines = text.split(/\r?\n/).filter((line) => line.length > 0)
+        const quoteParagraphs =
+          lines.length > 0
+            ? lines.map((line) => ({
+                type: 'paragraph',
+                content: [{ type: 'text', text: line }]
+              }))
+            : [{ type: 'paragraph', content: [{ type: 'text', text: 'No speech detected.' }] }]
         editor.commands.focus('end')
-        editor.commands.insertContent(`
-          <h3>🎙️ Transcript [${timestamp}]</h3>
-          <blockquote>${text}</blockquote>
-          <hr />
-        `)
+        editor.commands.insertContent([
+          {
+            type: 'heading',
+            attrs: { level: 3 },
+            content: [{ type: 'text', text: `🎙️ Transcript [${timestamp}]` }]
+          },
+          { type: 'blockquote', content: quoteParagraphs },
+          { type: 'horizontalRule' }
+        ])
         await onSave(editor)
       }
     } catch (e: any) {
@@ -419,7 +442,14 @@ export function VideoEditor({
               onError={() => setError('Failed to load video source.')}
               onPlay={() => setIsPlaying(true)}
               onPause={() => setIsPlaying(false)}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+              onLoadedMetadata={(e) => {
+                const d = e.currentTarget.duration
+                setDuration(Number.isFinite(d) && d > 0 ? d : 0)
+              }}
+              onDurationChange={(e) => {
+                const d = e.currentTarget.duration
+                if (Number.isFinite(d) && d > 0) setDuration(d)
+              }}
               onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
             />
           )}
@@ -485,7 +515,9 @@ export function VideoEditor({
               <div className="absolute inset-0 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-primary origin-left shadow-[0_0_10px_rgba(var(--primary),0.5)]"
-                  style={{ transform: `scaleX(${duration ? currentTime / duration : 0})` }}
+                  style={{
+                    transform: `scaleX(${Number.isFinite(duration) && duration > 0 ? Math.min(1, currentTime / duration) : 0})`
+                  }}
                 />
               </div>
 
@@ -493,9 +525,12 @@ export function VideoEditor({
               <input
                 type="range"
                 min={0}
-                max={duration || 100}
+                max={Number.isFinite(duration) && duration > 0 ? duration : 100}
                 step={0.1}
-                value={currentTime}
+                disabled={!Number.isFinite(duration) || duration <= 0}
+                value={
+                  Number.isFinite(duration) && duration > 0 ? Math.min(currentTime, duration) : 0
+                }
                 onChange={(e) => {
                   const time = parseFloat(e.target.value)
                   setCurrentTime(time)
@@ -510,13 +545,13 @@ export function VideoEditor({
               <div
                 className="w-4 h-4 bg-white rounded-full shadow-lg absolute pointer-events-none opacity-0 group-hover/slider:opacity-100 transition-opacity scale-0 group-hover/slider:scale-100"
                 style={{
-                  left: `${duration ? (currentTime / duration) * 100 : 0}%`,
+                  left: `${Number.isFinite(duration) && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0}%`,
                   transform: 'translateX(-50%)'
                 }}
               />
             </div>
             <span className="text-[10px] font-mono font-medium text-white/90 w-10 drop-shadow-md shrink-0">
-              {formatTime(duration)}
+              {Number.isFinite(duration) && duration > 0 ? formatTime(duration) : '--:--'}
             </span>
           </div>
         </div>

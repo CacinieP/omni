@@ -7,7 +7,7 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   preload: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@electron-toolkit/preload'] })]
+    plugins: [externalizeDepsPlugin()]
   },
   renderer: {
     resolve: {
