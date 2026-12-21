@@ -104,7 +104,10 @@ async function check(browser, root) {
   await flow.keyboard.type('Smoke-Renamed')
   await flow.keyboard.press('Enter')
   const renamed = path.join(notes, 'Smoke-Renamed.md')
-  await until('rename on disk', async () => (await fs.readdir(notes)).includes('Smoke-Renamed.md'))
+  await until('rename on disk', async () => {
+    const entries = await fs.readdir(notes)
+    return entries.includes('Smoke-Renamed.md') && !entries.includes(filename)
+  })
   assert.equal((await fs.readdir(notes)).includes(filename), false)
   console.log('PASS Flow search and inline rename preserve the extension and remove the old name')
   await editor.bringToFront()
