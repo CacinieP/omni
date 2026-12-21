@@ -41,13 +41,22 @@ async function shortcut(page, key) {
 }
 
 async function check(browser, root) {
+  const safeUrl = (page) => {
+    try {
+      return page.url()
+    } catch {
+      return ''
+    }
+  }
   const find = (fragment) =>
     until('window ' + fragment, async () =>
-      (await browser.pages()).find(
-        (p) =>
-          p.url().includes('index.html') &&
-          (fragment ? p.url().includes('#/' + fragment) : !p.url().includes('#/'))
-      )
+      (await browser.pages()).find((p) => {
+        const url = safeUrl(p)
+        return (
+          url.includes('index.html') &&
+          (fragment ? url.includes('#/' + fragment) : !url.includes('#/'))
+        )
+      })
     )
   const flow = await find('')
   const search = 'input[placeholder="Command Omni..."]'
