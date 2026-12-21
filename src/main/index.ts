@@ -12,8 +12,10 @@ import {
   Notification,
   dialog,
   nativeImage,
-  screen
+  screen,
+  session
 } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { join, isAbsolute, dirname, basename } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -37,10 +39,12 @@ import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
 import { protectEditorWindow } from './services/editorLifecycle'
 import { readNoteFile } from './services/noteFiles'
-import { validatePath as validatePathOf } from './services/paths'
+import { assertNotInternalVaultFile, validatePath as validatePathOf } from './services/paths'
 import { normalizeApiBase } from './services/apiBase'
 import { mergeAiSettings } from './services/aiSettings'
 import { clampLensBounds, lensInitialBounds } from './services/lensBounds'
+import { assertSafeClipTarget, assertSafeClipUrl } from './services/clipUrlGuard'
+import { LocalAiConfig } from './services/localAiConfig'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -72,6 +76,9 @@ const HOME_DIR = app.getPath('home')
 const USER_DATA = app.getPath('userData')
 const CONFIG_PATH = join(USER_DATA, 'AppConfig.json')
 const secretStore = new SecretStore(USER_DATA)
+const localAiConfig = new LocalAiConfig(USER_DATA)
+const ephemeralClipContents = new WeakSet<Electron.WebContents>()
+let authorizedRootCandidate: string | null = null
 
 let OMNI_ROOT = join(HOME_DIR, 'Desktop', 'Omni', 'MyDigitalLife')
 
@@ -99,6 +106,12 @@ async function ensureVaultDirs(root = OMNI_ROOT): Promise<void> {
 
 function validatePath(targetPath: string): string {
   return validatePathOf(OMNI_ROOT, targetPath)
+}
+
+function validateUserPath(targetPath: string): string {
+  const resolved = validatePath(targetPath)
+  assertNotInternalVaultFile(OMNI_ROOT, resolved)
+  return resolved
 }
 
 function createSplashWindow(): BrowserWindow {
@@ -332,7 +345,6 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'atom',
     privileges: {
       stream: true,
-      bypassCSP: true,
       secure: true,
       supportFetchAPI: true,
       corsEnabled: true
@@ -365,7 +377,7 @@ app.whenReady().then(async () => {
     // Security check
     let fullPath: string
     try {
-      fullPath = validatePath(filePath)
+      fullPath = validateUserPath(filePath)
     } catch {
       return new Response('Access Denied', { status: 403 })
     }
@@ -385,9 +397,12 @@ app.whenReady().then(async () => {
   })
 
   app.on('web-contents-created', (_, contents) => {
-    // Pages should never open popup windows; hand http(s) links to the OS browser.
+    // Pages should never open popup windows; hand http(s) links to the OS browser
+    // ONLY for trusted app windows (never for ephemeral offscreen clip windows).
     contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/i.test(url)) shell.openExternal(url)
+      const isEphemeral =
+        ephemeralClipContents.has(contents) || contents.session !== session.defaultSession
+      if (!isEphemeral && /^https?:/i.test(url)) shell.openExternal(url)
       return { action: 'deny' }
     })
     // The app is hash-routed; a cross-document navigation started by a page is
@@ -517,7 +532,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('fs:read-file', async (_, filePath: string) => {
     try {
-      const fullPath = validatePath(filePath)
+      const fullPath = validateUserPath(filePath)
       return await fs.readFile(fullPath, 'utf-8')
     } catch {
       return ''
@@ -525,24 +540,26 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('fs:write-file', async (_, filePath: string, content: string) => {
-    const fullPath = validatePath(filePath)
+    const fullPath = validateUserPath(filePath)
     const dir = join(fullPath, '..')
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(fullPath, content, 'utf-8')
   })
 
   ipcMain.handle('fs:read-note', (_, path: string, allowMissing: boolean) =>
-    readNoteFile(validatePath(path), allowMissing)
+    readNoteFile(validateUserPath(path), allowMissing)
   )
-  ipcMain.handle('fs:update-note', (_, path: string, content: string) =>
-    vaultFiles.saveNote(path, content, false)
-  )
-  ipcMain.handle('fs:create-note', (_, path: string, content: string) =>
-    vaultFiles.saveNote(path, content, true)
-  )
+  ipcMain.handle('fs:update-note', (_, path: string, content: string) => {
+    validateUserPath(path)
+    return vaultFiles.saveNote(path, content, false)
+  })
+  ipcMain.handle('fs:create-note', (_, path: string, content: string) => {
+    validateUserPath(path)
+    return vaultFiles.saveNote(path, content, true)
+  })
 
   ipcMain.handle('fs:write-buffer', async (_, path, buffer) => {
-    const fullPath = validatePath(path)
+    const fullPath = validateUserPath(path)
     const dir = join(fullPath, '..')
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(fullPath, Buffer.from(buffer))
@@ -550,6 +567,8 @@ app.whenReady().then(async () => {
   })
 
   async function changeVaultFile(path: string, newPath?: string): Promise<boolean> {
+    validateUserPath(path)
+    if (newPath) validateUserPath(newPath)
     if (!(await flushOpenEditor())) throw new Error('Save the open document before changing files.')
     if (newPath) await assertVideoRenameAllowed(OMNI_ROOT, path, newPath)
     await vaultFiles.changeFile(path, newPath, () => {
@@ -597,7 +616,7 @@ app.whenReady().then(async () => {
       for (const section of ['vlm', 'text'] as const) {
         const sectionData = (merged.ai as any)[section] ?? {}
         if (typeof sectionData.apiKey === 'string' && sectionData.apiKey !== '') {
-          await secretStore.setKey(section, sectionData.apiKey)
+          await secretStore.setKey(section, sectionData.apiKey, sectionData.url)
           migrated = true
         }
         if ('apiKey' in sectionData) {
@@ -605,12 +624,14 @@ app.whenReady().then(async () => {
           migrated = true
         }
       }
-      // Legacy single-field ASR setting held the engine executable path
+      // Drop executable paths from vault Settings.json; local binary paths live
+      // in userData (LocalAiConfig) so a synced vault cannot set host binaries.
       const asrLegacy = merged.ai.asr as any
-      if (asrLegacy?.localModelPath) {
-        if (!asrLegacy.enginePath) asrLegacy.enginePath = asrLegacy.localModelPath
-        delete asrLegacy.localModelPath
-        migrated = true
+      for (const localField of ['localModelPath', 'enginePath', 'modelPath'] as const) {
+        if (localField in (asrLegacy ?? {})) {
+          delete asrLegacy[localField]
+          migrated = true
+        }
       }
       if (migrated) {
         await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(merged, null, 2))
@@ -674,26 +695,48 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('ai:get-settings', async () => {
     const ai = (await getSettings()).ai as any
+    const localAsr = await localAiConfig.getAsrPaths()
+    const vlmUrl = ai.vlm?.url ?? ''
+    const textUrl = ai.text?.url ?? ''
     return {
       vlm: {
-        url: ai.vlm?.url ?? '',
+        url: vlmUrl,
         modelName: ai.vlm?.modelName ?? '',
         ocrPrompt: ai.vlm?.ocrPrompt ?? '',
-        hasKey: await secretStore.hasKey('vlm'),
-        keyHint: await secretStore.keyHint('vlm')
+        hasKey: await secretStore.hasKey('vlm', vlmUrl),
+        keyHint: await secretStore.keyHint('vlm', vlmUrl)
       },
       text: {
-        url: ai.text?.url ?? '',
+        url: textUrl,
         modelName: ai.text?.modelName ?? '',
-        hasKey: await secretStore.hasKey('text'),
-        keyHint: await secretStore.keyHint('text')
+        hasKey: await secretStore.hasKey('text', textUrl),
+        keyHint: await secretStore.keyHint('text', textUrl)
       },
       asr: {
-        enginePath: ai.asr?.enginePath ?? '',
-        modelPath: ai.asr?.modelPath ?? '',
+        enginePath: localAsr.enginePath,
+        modelPath: localAsr.modelPath,
         language: ai.asr?.language ?? ''
       }
     }
+  })
+
+  ipcMain.handle('ai:pick-asr-path', async (event, kind: 'engine' | 'model') => {
+    if (kind !== 'engine' && kind !== 'model') throw new Error('Invalid ASR path kind')
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: kind === 'engine' ? 'Select whisper.cpp Executable' : 'Select Whisper Model File',
+      properties: ['openFile']
+    }
+    const { canceled, filePaths } = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (canceled || filePaths.length === 0) return false
+    const chosen = filePaths[0]
+    localAiConfig.authorize(kind, chosen)
+    await localAiConfig.updateAsrPaths(
+      kind === 'engine' ? { enginePath: chosen } : { modelPath: chosen }
+    )
+    return chosen
   })
 
   ipcMain.handle('ai:update-settings', async (_, newSettings) => {
@@ -701,14 +744,28 @@ app.whenReady().then(async () => {
     const incoming = JSON.parse(JSON.stringify(newSettings ?? {}))
     for (const section of ['vlm', 'text'] as const) {
       const data = incoming[section]
-      // Non-empty key writes to the encrypted store; empty string = keep current
+      const effectiveUrl =
+        typeof data?.url === 'string' ? data.url : ((settings.ai as any)?.[section]?.url ?? '')
+      // Non-empty key writes to the encrypted store bound to the endpoint origin
       if (data && typeof data.apiKey === 'string' && data.apiKey !== '') {
-        await secretStore.setKey(section, data.apiKey)
+        await secretStore.setKey(section, data.apiKey, effectiveUrl)
+      } else if (data && typeof data.url === 'string' && data.url.trim()) {
+        await secretStore.bindOriginIfUnbound(section, data.url)
       }
+    }
+    if (incoming.asr && ('enginePath' in incoming.asr || 'modelPath' in incoming.asr)) {
+      await localAiConfig.updateAsrPaths({
+        enginePath: incoming.asr.enginePath,
+        modelPath: incoming.asr.modelPath
+      })
+      delete incoming.asr.enginePath
+      delete incoming.asr.modelPath
     }
     // Strip secrets/derived fields and deep-merge so a partial update (e.g.
     // saving only the API key) never wipes a section's other fields.
     settings.ai = mergeAiSettings(settings.ai, incoming)
+    delete settings.ai.asr.enginePath
+    delete settings.ai.asr.modelPath
     await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
     return true
   })
@@ -717,8 +774,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai:list-models', async (_, section: 'vlm' | 'text') => {
     const settings = await getSettings()
     const config = (settings.ai as any)?.[section]
-    const apiKey = await secretStore.getKey(section)
-    if (!config?.url || !apiKey) {
+    if (!config?.url) {
+      throw new Error('Missing endpoint URL or API key')
+    }
+    const apiKey = await secretStore.getKeyForUrl(section, config.url)
+    if (!apiKey) {
       throw new Error('Missing endpoint URL or API key')
     }
     const base = normalizeApiBase(config.url)
@@ -755,8 +815,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
     const settings = await getSettings()
     const config = settings.ai.vlm
-    const apiKey = await secretStore.getKey('vlm')
-    if (!config.url || !apiKey) {
+    if (!config?.url) {
+      throw new Error('VLM Settings missing (URL or API Key)')
+    }
+    const apiKey = await secretStore.getKeyForUrl('vlm', config.url)
+    if (!apiKey) {
       throw new Error('VLM Settings missing (URL or API Key)')
     }
 
@@ -808,8 +871,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai:text-chat', async (_, messages: any[]) => {
     const settings = await getSettings()
     const config = settings.ai.text
-    const apiKey = await secretStore.getKey('text')
-    if (!config.url || !apiKey) {
+    if (!config?.url) {
+      throw new Error('Text AI Settings missing (URL or API Key)')
+    }
+    const apiKey = await secretStore.getKeyForUrl('text', config.url)
+    if (!apiKey) {
       throw new Error('Text AI Settings missing (URL or API Key)')
     }
 
@@ -842,7 +908,8 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('ai:asr-transcribe', async (_, videoPath: string) => {
     const settings = await getSettings()
-    const config = settings.ai.asr
+    const localAsr = await localAiConfig.getAsrPaths()
+    const config = { ...settings.ai.asr, ...localAsr }
     if (!config.enginePath) {
       throw new Error('ASR engine path missing in Settings > AI Models')
     }
@@ -993,7 +1060,7 @@ app.whenReady().then(async () => {
       await shell.openPath(OMNI_ROOT)
       return
     }
-    const fullPath = validatePath(path)
+    const fullPath = validateUserPath(path)
     try {
       const stat = await fs.stat(fullPath)
       if (stat.isDirectory()) {
@@ -1008,7 +1075,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('fs:open-pdf', async (_, path: string) => {
-    const absolutePath = validatePath(path)
+    const absolutePath = validateUserPath(path)
     if (!/\.pdf$/i.test(absolutePath)) throw new Error('Expected a PDF file')
     if (!(await fs.stat(absolutePath)).isFile()) throw new Error('PDF file unavailable')
     const error = await shell.openPath(absolutePath)
@@ -1041,14 +1108,41 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('media:clip-url', async (_, url: string) => {
     let clipWindow: BrowserWindow | null = null
+    let loadTimer: NodeJS.Timeout | null = null
     try {
+      const safeUrl = await assertSafeClipTarget(url)
+      const clipPartition = `clip-ephemeral-${randomUUID()}`
+      const clipSession = session.fromPartition(clipPartition)
+      clipSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+      clipSession.setPermissionCheckHandler(() => false)
+      clipSession.webRequest.onBeforeRequest((details, callback) => {
+        try {
+          assertSafeClipUrl(details.url)
+          callback({ cancel: false })
+        } catch {
+          callback({ cancel: true })
+        }
+      })
+
       clipWindow = new BrowserWindow({
         show: false,
         width: 1280,
         height: 800,
         webPreferences: {
           offscreen: true, // Render in memory
-          contextIsolation: true
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          session: clipSession
+        }
+      })
+      ephemeralClipContents.add(clipWindow.webContents)
+
+      clipWindow.webContents.on('will-redirect', (event, nextUrl) => {
+        try {
+          assertSafeClipUrl(nextUrl)
+        } catch {
+          event.preventDefault()
         }
       })
 
@@ -1057,8 +1151,21 @@ app.whenReady().then(async () => {
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
       )
 
-      // Load URL
-      await clipWindow.loadURL(url)
+      // Load URL with hard timeout so stalled targets cannot leak offscreen windows
+      await Promise.race([
+        clipWindow.loadURL(safeUrl.href),
+        new Promise<never>((_, reject) => {
+          loadTimer = setTimeout(() => reject(new Error('Page load timed out (25s)')), 25000)
+        })
+      ])
+      if (loadTimer) {
+        clearTimeout(loadTimer)
+        loadTimer = null
+      }
+
+      // Re-verify final landed URL after any HTTP redirects
+      const landedUrl = clipWindow.webContents.getURL()
+      if (landedUrl) await assertSafeClipTarget(landedUrl)
 
       // Wait a bit for dynamic content (SPA)
       await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -1069,7 +1176,7 @@ app.whenReady().then(async () => {
       )
 
       // Parse with JSDOM and Readability, after stripping common page noise
-      const doc = new JSDOM(rawHtml, { url })
+      const doc = new JSDOM(rawHtml, { url: landedUrl || safeUrl.href })
       const dom = doc.window.document
       const noiseSelectors = [
         'script',
@@ -1147,7 +1254,8 @@ app.whenReady().then(async () => {
       console.error('Clipping failed:', e)
       throw new Error(`Failed to clip URL: ${e.message}`)
     } finally {
-      if (clipWindow) {
+      if (loadTimer) clearTimeout(loadTimer)
+      if (clipWindow && !clipWindow.isDestroyed()) {
         clipWindow.destroy()
       }
     }
@@ -1164,24 +1272,27 @@ app.whenReady().then(async () => {
       properties: ['openDirectory', 'createDirectory']
     })
     if (canceled || filePaths.length === 0) return false
+    authorizedRootCandidate = filePaths[0]
     return filePaths[0]
   })
 
-  // Actually switch the data root: validate, probe writability, persist to
-  // AppConfig.json (read on next launch), reset caches, recreate the layout.
-  // Previously the picker only setState'd in the renderer and nothing survived
-  // a restart.
+  // Actually switch the data root: require selection through the native folder
+  // picker, validate, probe writability, persist to AppConfig.json, reset caches.
   ipcMain.handle('app:set-root', async (_, newRoot: string) => {
     if (typeof newRoot !== 'string' || !isAbsolute(newRoot)) {
       throw new Error('Data root must be an absolute path')
     }
+    if (newRoot === OMNI_ROOT) return OMNI_ROOT
+    if (!authorizedRootCandidate || newRoot !== authorizedRootCandidate) {
+      throw new Error('Data root must be selected through the folder picker.')
+    }
     if (newRoot === '/' || newRoot === dirname(newRoot)) {
       throw new Error('Refusing to use a filesystem root as the data directory')
     }
-    if (newRoot === OMNI_ROOT) return OMNI_ROOT
     if ([editorWindow, vaultWindow, lensWindow].some((win) => win && !win.isDestroyed())) {
       throw new Error('Close Editor, Vault and Lens before changing the data directory.')
     }
+    authorizedRootCandidate = null
     await ensureVaultDirs(newRoot)
     await fs.access(newRoot, fsSync.constants.W_OK)
     await fs.mkdir(USER_DATA, { recursive: true })
@@ -1197,7 +1308,7 @@ app.whenReady().then(async () => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return false
 
-    const fullSource = validatePath(sourcePath)
+    const fullSource = validateUserPath(sourcePath)
 
     // Suggest filename based on source
     const defaultName = basename(fullSource)

@@ -1030,7 +1030,7 @@ function Flow(): React.JSX.Element {
                           // offer options that silently record the mic instead.
                           const systemUnsupported =
                             (mode === 'system' || mode === 'mixed') &&
-                            window.electron?.process?.platform !== 'win32'
+                            window.api.platform !== 'win32'
                           return (
                             <button
                               key={mode}
@@ -1059,7 +1059,7 @@ function Flow(): React.JSX.Element {
                       </div>
                       <p className="text-[10px] text-muted-foreground">
                         Select which audio source should be captured during Lens screen recordings.
-                        {window.electron?.process?.platform !== 'win32' && (
+                        {window.api.platform !== 'win32' && (
                           <>
                             {' '}
                             System/mixed are disabled here: macOS/Linux cannot capture system audio
@@ -1190,20 +1190,68 @@ function Flow(): React.JSX.Element {
                       <label className="text-[10px] font-bold text-muted-foreground uppercase">
                         ASR (whisper.cpp)
                       </label>
-                      <input
-                        placeholder="Engine path (absolute path to whisper.cpp executable)"
-                        title="Whisper engine executable"
-                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
-                        value={aiSettings.asr.enginePath}
-                        onChange={(e) => saveAiSettings('asr', { enginePath: e.target.value })}
-                      />
-                      <input
-                        placeholder="Model path (optional, e.g. models/ggml-base.bin)"
-                        title="Whisper model file, passed via -m"
-                        className="w-full bg-input border border-border rounded px-3 py-2 text-xs outline-none focus:border-primary/50 mb-2"
-                        value={aiSettings.asr.modelPath}
-                        onChange={(e) => saveAiSettings('asr', { modelPath: e.target.value })}
-                      />
+                      <div className="flex items-center gap-2 mb-2">
+                        <input
+                          readOnly
+                          placeholder="Engine path (pick whisper.cpp executable)"
+                          title="Whisper engine executable (stored locally outside the vault)"
+                          className="flex-1 min-w-0 bg-input border border-border rounded px-3 py-2 text-xs outline-none text-muted-foreground font-mono"
+                          value={aiSettings.asr.enginePath}
+                        />
+                        <button
+                          onClick={async () => {
+                            const picked = await window.api.aiPickAsrPath('engine')
+                            if (picked) {
+                              setAiSettings((st) => ({
+                                ...st,
+                                asr: { ...st.asr, enginePath: picked }
+                              }))
+                            }
+                          }}
+                          className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider rounded border border-border/50 hover:border-primary/50 hover:text-primary transition-colors shrink-0"
+                        >
+                          Browse
+                        </button>
+                        {aiSettings.asr.enginePath && (
+                          <button
+                            onClick={() => void saveAiSettings('asr', { enginePath: '' })}
+                            className="px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors shrink-0"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mb-2">
+                        <input
+                          readOnly
+                          placeholder="Model path (optional, e.g. ggml-base.bin)"
+                          title="Whisper model file, passed via -m (stored locally outside the vault)"
+                          className="flex-1 min-w-0 bg-input border border-border rounded px-3 py-2 text-xs outline-none text-muted-foreground font-mono"
+                          value={aiSettings.asr.modelPath}
+                        />
+                        <button
+                          onClick={async () => {
+                            const picked = await window.api.aiPickAsrPath('model')
+                            if (picked) {
+                              setAiSettings((st) => ({
+                                ...st,
+                                asr: { ...st.asr, modelPath: picked }
+                              }))
+                            }
+                          }}
+                          className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider rounded border border-border/50 hover:border-primary/50 hover:text-primary transition-colors shrink-0"
+                        >
+                          Browse
+                        </button>
+                        {aiSettings.asr.modelPath && (
+                          <button
+                            onClick={() => void saveAiSettings('asr', { modelPath: '' })}
+                            className="px-2 py-2 text-[10px] font-bold uppercase tracking-wider text-red-500/70 hover:text-red-500 transition-colors shrink-0"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
                       <input
                         placeholder="Language (optional, e.g. zh)"
                         title="Language hint passed via -l"

@@ -2,9 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { validatePath, isInsideRoot } from './paths'
+import { validatePath, isInsideRoot, assertNotInternalVaultFile } from './paths'
 
-// Regression coverage for the P0 IPC path-traversal / symlink-escape fix (#1).
+// Regression coverage for IPC path-traversal / symlink-escape defenses (#1, #70).
 let root: string
 let outside: string
 
@@ -16,10 +16,16 @@ beforeAll(() => {
   mkdirSync(join(root, 'Notes'), { recursive: true })
   writeFileSync(join(root, 'Notes', 'a.md'), '# a')
   writeFileSync(join(outside, 'secret.txt'), 'secret')
-  // A symlink inside the vault pointing outside of it.
+  // Existing symlink escapes
   symlinkSync(join(outside, 'secret.txt'), join(root, 'Notes', 'escape.md'))
-  // A symlinked directory pointing outside.
   symlinkSync(outside, join(root, 'LinkedDir'))
+  // Dangling symlink escapes (targets do not exist yet)
+  symlinkSync(join(outside, 'not-yet-created.md'), join(root, 'Notes', 'dangling.md'))
+  symlinkSync(join(outside, 'missing-dir'), join(root, 'DanglingDir'))
+  symlinkSync('../../outside-relative.txt', join(root, 'Notes', 'rel-dangling.md'))
+  // Symlink loop
+  symlinkSync(join(root, 'Notes', 'loop-b'), join(root, 'Notes', 'loop-a'))
+  symlinkSync(join(root, 'Notes', 'loop-a'), join(root, 'Notes', 'loop-b'))
 })
 
 afterAll(() => {
@@ -30,6 +36,11 @@ afterAll(() => {
 describe('validatePath', () => {
   it('allows normal relative paths inside the vault', () => {
     expect(validatePath(root, 'Notes/a.md')).toBe(join(root, 'Notes', 'a.md'))
+  })
+
+  it('allows valid vault filenames starting with ".."', () => {
+    expect(validatePath(root, '..draft.md')).toBe(join(root, '..draft.md'))
+    expect(validatePath(root, 'Notes/..notes.md')).toBe(join(root, 'Notes', '..notes.md'))
   })
 
   it('allows not-yet-existing files (deepest existing ancestor is checked)', () => {
@@ -44,8 +55,6 @@ describe('validatePath', () => {
   })
 
   it('re-roots absolute paths under the vault (path.join semantics)', () => {
-    // join(root, '/abs') concatenates instead of escaping, so an absolute
-    // input can never reach outside the vault.
     const out = validatePath(root, join(outside, 'secret.txt'))
     expect(out.startsWith(root)).toBe(true)
   })
@@ -57,15 +66,42 @@ describe('validatePath', () => {
   it('rejects symlinks that escape the vault (directory)', () => {
     expect(() => validatePath(root, 'LinkedDir/secret.txt')).toThrow(/traversal/)
   })
+
+  it('rejects dangling symlinks pointing outside the vault (file, dir, relative)', () => {
+    expect(() => validatePath(root, 'Notes/dangling.md')).toThrow(/traversal/)
+    expect(() => validatePath(root, 'DanglingDir/sub/new.md')).toThrow(/traversal/)
+    expect(() => validatePath(root, 'Notes/rel-dangling.md')).toThrow(/traversal/)
+  })
+
+  it('rejects symlink loops', () => {
+    expect(() => validatePath(root, 'Notes/loop-a')).toThrow(/Symlink loop/)
+  })
 })
 
 describe('isInsideRoot', () => {
-  it('accepts descendants', () => {
+  it('accepts descendants including ".." prefixed filenames', () => {
     expect(isInsideRoot(root, join(root, 'Notes', 'a.md'))).toBe(true)
     expect(isInsideRoot(root, root)).toBe(true)
+    expect(isInsideRoot(root, join(root, '..draft.md'))).toBe(true)
   })
   it('rejects outsiders and siblings with a shared prefix', () => {
     expect(isInsideRoot(root, outside)).toBe(false)
     expect(isInsideRoot(root, root + '-sibling')).toBe(false)
+  })
+})
+
+describe('assertNotInternalVaultFile', () => {
+  it('blocks direct access to Settings.json and Tags.json at vault root', () => {
+    expect(() => assertNotInternalVaultFile(root, join(root, 'Settings.json'))).toThrow(
+      /Access Denied/
+    )
+    expect(() => assertNotInternalVaultFile(root, join(root, 'tags.json'))).toThrow(/Access Denied/)
+  })
+
+  it('allows normal vault notes and logs', () => {
+    expect(() =>
+      assertNotInternalVaultFile(root, join(root, 'Notes', 'Settings.json'))
+    ).not.toThrow()
+    expect(() => assertNotInternalVaultFile(root, join(root, 'Logs', 'Pomodoro.md'))).not.toThrow()
   })
 })

@@ -182,7 +182,7 @@ function Lens(): React.JSX.Element {
     // Audio: be honest about what each platform can do. macOS/Linux have no
     // system-audio loopback without a virtual device; Windows can try desktop
     // audio. Every failure degrades visibly instead of silently recording mic.
-    const platform = window.electron?.process?.platform
+    const platform = window.api.platform
     const videoConstraint = {
       mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId }
     } as any
