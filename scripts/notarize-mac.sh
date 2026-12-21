@@ -3,14 +3,14 @@
 # artifacts (Omni.app inside ZIP + DMG, plus DMG itself) and generate SHA256SUMS.
 #
 # Auth (in priority order):
-#   1. Keychain profile: NOTARY_PROFILE (default: launchgrid-notary)
+#   1. Keychain profile: NOTARY_PROFILE
 #   2. Env vars: APPLE_ID + APPLE_PASSWORD + APPLE_TEAM_ID
 #
 # Optional flags:
 #   NOTARIZE=0   Build, sign, verify and package without submitting to Apple.
 #   SKIP_BUILD=1 Reuse existing dist/mac-*/Omni.app instead of rebuilding/re-signing.
 #   SKIP_SMOKE=1 Skip packaged smoke test.
-#   TEAM_ID=...  Expected TeamIdentifier (default: 5CFSU44B7Q).
+#   TEAM_ID=...  Optional expected TeamIdentifier (defaults to APPLE_TEAM_ID if set).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,8 +31,8 @@ APP="$REPO_ROOT/$MAC_DIR/Omni.app"
 ZIP_OUT="$REPO_ROOT/dist/Omni-${VERSION}-${ZIP_ARCH}-mac.zip"
 DMG_OUT="$REPO_ROOT/dist/omni-${VERSION}.dmg"
 CHECKSUMS="$REPO_ROOT/dist/SHA256SUMS.txt"
-PROFILE="${NOTARY_PROFILE:-launchgrid-notary}"
-TEAM_ID="${TEAM_ID:-5CFSU44B7Q}"
+PROFILE="${NOTARY_PROFILE:-}"
+TEAM_ID="${TEAM_ID:-${APPLE_TEAM_ID:-}}"
 NOTARIZE="${NOTARIZE:-1}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
@@ -46,14 +46,14 @@ echo "==> Signing identity: $IDENTITY"
 
 notary_args=()
 if [ "$NOTARIZE" = "1" ]; then
-  if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
+  if [ -n "$PROFILE" ] && xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
     echo "==> Using notarytool keychain profile: $PROFILE"
     notary_args=(--keychain-profile "$PROFILE")
   elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
     echo "==> Using APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID credentials"
     notary_args=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
   else
-    echo "FATAL: No valid notarytool keychain profile ('$PROFILE') and APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID not set." >&2
+    echo "FATAL: Set NOTARY_PROFILE (xcrun notarytool store-credentials) or APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID." >&2
     exit 1
   fi
 fi
@@ -73,7 +73,9 @@ fi
 echo "==> Verifying code signature and Hardened Runtime"
 codesign --verify --deep --strict "$APP"
 CODESIGN_INFO="$(codesign -dv --verbose=4 "$APP" 2>&1)"
-grep -q "TeamIdentifier=$TEAM_ID" <<< "$CODESIGN_INFO"
+if [ -n "$TEAM_ID" ]; then
+  grep -q "TeamIdentifier=$TEAM_ID" <<< "$CODESIGN_INFO"
+fi
 grep -q 'flags=0x10000(runtime)' <<< "$CODESIGN_INFO"
 
 if [ "$SKIP_SMOKE" != "1" ]; then
