@@ -116,8 +116,22 @@ function Lens(): React.JSX.Element {
   }, [overlayInteractive])
 
   useEffect(() => {
-    void refreshSources()
-    window.api.windowIsTopmost().then(setIsTopmost)
+    let cancelled = false
+    window.api
+      .getScreenSources()
+      .then((fresh) => {
+        if (!cancelled) setSources(fresh)
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setAudioNotice(
+            `Could not list screen sources: ${err?.message || 'check screen-recording permission.'}`
+          )
+        }
+      })
+    window.api.windowIsTopmost().then((top) => {
+      if (!cancelled) setIsTopmost(top)
+    })
 
     // Sync Theme across windows
     applyThemeClass(readStoredThemeIsDark())
@@ -131,10 +145,11 @@ function Lens(): React.JSX.Element {
     }
     window.addEventListener('storage', handleStorage)
     return () => {
+      cancelled = true
       unsubTheme()
       window.removeEventListener('storage', handleStorage)
     }
-  }, [refreshSources])
+  }, [])
 
   // Draggable Logic
   useEffect(() => {
