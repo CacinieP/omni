@@ -41,10 +41,7 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
   const [debouncedTerm, setDebouncedTerm] = useState('')
 
   useEffect(() => {
-    if (!isRegex) {
-      setDebouncedTerm(searchTerm)
-      return
-    }
+    if (!isRegex) return
     const timer = setTimeout(() => setDebouncedTerm(searchTerm), 150)
     return () => clearTimeout(timer)
   }, [searchTerm, isRegex])

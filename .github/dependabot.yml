@@ -16,6 +16,21 @@ updates:
         applies-to: version-updates
         update-types:
           - major
+    ignore:
+      # Blocked upstream until eslint-plugin-react supports ESLint 10.
+      - dependency-name: eslint
+        versions: ['>= 10.0.0']
+      - dependency-name: '@electron-toolkit/eslint-config-ts'
+        versions: ['>= 4.0.0']
+      # typescript-eslint currently caps peer typescript at <6.1.0; TS 6+ also changes baseUrl handling.
+      - dependency-name: typescript
+        versions: ['>= 6.0.0']
+      # Tailwind v4 requires replacing tailwindcss-animate and rewriting tailwind.config.js.
+      - dependency-name: tailwindcss
+        versions: ['>= 4.0.0']
+      # Keep @types/node aligned with the CI Node LTS major.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

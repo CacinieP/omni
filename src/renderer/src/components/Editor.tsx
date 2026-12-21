@@ -106,7 +106,7 @@ function Editor(): React.JSX.Element {
   // Export State
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
-  const [, forceUpdate] = useState(0)
+  const [mapMarkdown, setMapMarkdown] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [saveError, setSaveError] = useState('')
   const [autosave] = useState(
@@ -201,11 +201,6 @@ function Editor(): React.JSX.Element {
     }
   })
 
-  const checkTopmost = async () => {
-    const top = await window.api.windowIsTopmost()
-    setIsTopmost(top)
-  }
-
   const toggleTopmost = async () => {
     const newState = await window.api.windowToggleTopmost()
     setIsTopmost(newState)
@@ -254,16 +249,32 @@ function Editor(): React.JSX.Element {
   }
 
   useEffect(() => {
-    loadFiles()
-    checkTopmost()
+    let cancelled = false
+    Promise.all(['Notes', 'Library', 'Inbox'].map((dir) => window.api.getFiles(dir)))
+      .then(async (entries) => {
+        if (cancelled) return
+        setFiles(
+          listAssets(entries.flat()).flatMap((f) =>
+            f.type === 'note' || f.type === 'video' ? [{ ...f, type: f.type }] : []
+          )
+        )
+        const tags = await window.api.tagsGet()
+        if (!cancelled) setTagsMap(tags)
+      })
+      .catch((e) => console.error(e))
+    window.api.windowIsTopmost().then((top) => {
+      if (!cancelled) setIsTopmost(top)
+    })
     // Close context menu on click elsewhere
     const handleClick = () => {
       setContextMenu(null)
       setShowTagInput(null)
     }
     window.addEventListener('click', handleClick)
-    return () => window.removeEventListener('click', handleClick)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: loadFiles/checkTopmost are stable one-shot loaders, not render-derived
+    return () => {
+      cancelled = true
+      window.removeEventListener('click', handleClick)
+    }
   }, [])
 
   // Pick up files created/imported in other windows when this one refocuses.
@@ -335,7 +346,9 @@ function Editor(): React.JSX.Element {
   // Register the listener before claiming a cold-start request. A newer click
   // always wins over an earlier async file read.
   const openFileRef = useRef(openFile)
-  openFileRef.current = openFile
+  useEffect(() => {
+    openFileRef.current = openFile
+  })
   useEffect(() => {
     if (!editor) return
     const beforeClaim = opening.current
@@ -431,6 +444,7 @@ function Editor(): React.JSX.Element {
       } else {
         editor.commands.focus('end')
         editor.commands.insertContent(markdownToHtmlSync(addition))
+        setMapMarkdown(currentMarkdown())
       }
       setAiOpen(false)
       setAiPrompt('')
@@ -906,7 +920,10 @@ function Editor(): React.JSX.Element {
                       Source
                     </button>
                     <button
-                      onClick={() => setViewMode('map')}
+                      onClick={() => {
+                        setMapMarkdown(currentMarkdown())
+                        setViewMode('map')
+                      }}
                       className={cn(
                         'px-4 py-2 rounded-xl flex items-center gap-2 text-xs font-bold transition-all',
                         viewMode === 'map'
@@ -1101,7 +1118,7 @@ function Editor(): React.JSX.Element {
                     </p>
                   )}
                   <MindMap
-                    markdown={sourceText === null ? currentMarkdown() : textareaText(sourceText)}
+                    markdown={sourceText === null ? mapMarkdown : textareaText(sourceText)}
                     onMarkdownChange={
                       sourceText !== null
                         ? undefined
@@ -1111,7 +1128,7 @@ function Editor(): React.JSX.Element {
                               return
                             }
                             editor?.commands.setContent(markdownToHtmlSync(newMd))
-                            forceUpdate((n) => n + 1)
+                            setMapMarkdown(newMd)
                           }
                     }
                   />
