@@ -39,6 +39,7 @@ import {
   splitMarkdownTableRow,
   unescapeMarkdownCell
 } from '../../../shared/pomodoro'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
 
 function Flow(): React.JSX.Element {
@@ -96,10 +97,7 @@ function Flow(): React.JSX.Element {
     () => (localStorage.getItem('omni-lens-audio') as any) || 'mic'
   )
   const [appRoot, setAppRoot] = useState('')
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('omni-theme')
-    return saved ? saved === 'dark' : true
-  })
+  const [isDarkMode, setIsDarkMode] = useState(readStoredThemeIsDark)
   const [isTopmost, setIsTopmost] = useState(false)
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   // Inline rename (window.prompt is unsupported in Electron renderers).
@@ -137,9 +135,11 @@ function Flow(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDarkMode)
+    applyThemeClass(isDarkMode)
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
+
+  useEffect(() => subscribeThemeSync(setIsDarkMode), [])
 
   const [allFiles, setAllFiles] = useState<WorkspaceAsset[]>([])
 

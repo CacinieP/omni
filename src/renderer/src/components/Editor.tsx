@@ -41,6 +41,7 @@ import {
   AlertCircle
 } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import MindMap from './MindMap'
 import WindowControls from './WindowControls'
 import {
@@ -65,9 +66,8 @@ function loadRichContent(editor: TipTapEditor, html: string): void {
 
 function Editor(): React.JSX.Element {
   useEffect(() => {
-    const saved = localStorage.getItem('omni-theme')
-    const isDark = saved ? saved === 'dark' : true
-    document.documentElement.classList.toggle('dark', isDark)
+    applyThemeClass(readStoredThemeIsDark())
+    return subscribeThemeSync()
   }, [])
 
   // State for Files

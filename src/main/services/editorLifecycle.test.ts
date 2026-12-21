@@ -13,7 +13,11 @@ vi.mock('electron', async () => {
 
 function editor() {
   const win = Object.assign(new EventEmitter(), {
-    webContents: { ipc: new EventEmitter(), isCrashed: () => false, send: vi.fn() },
+    webContents: Object.assign(new EventEmitter(), {
+      ipc: new EventEmitter(),
+      isCrashed: () => false,
+      send: vi.fn()
+    }),
     setEnabled: vi.fn(),
     isDestroyed: () => false,
     show: vi.fn(),
@@ -72,4 +76,13 @@ it('keeps the window and app open on failed save, then allows a successful retry
   await new Promise<void>((resolve) => setImmediate(resolve))
   expect(closed).toHaveBeenCalledOnce()
   expect(app.quit).not.toHaveBeenCalled()
+})
+
+it('resets ready state and settles pending flush when the editor reloads', async () => {
+  const { win, flush } = editor()
+  const saving = flush()
+  win.webContents.emit('did-start-loading')
+  await expect(saving).resolves.toBe(false)
+  // After reload starts and before flush-ready arrives, flush resolves immediately without 15s wait
+  await expect(flush()).resolves.toBe(true)
 })

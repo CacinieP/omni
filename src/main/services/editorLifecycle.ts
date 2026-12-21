@@ -16,6 +16,10 @@ export function protectEditorWindow(win: BrowserWindow): () => Promise<boolean> 
   win.webContents.ipc.on('editor:flush-result', (_event, id, ok) => {
     if (id === requestId) finish?.(ok === true)
   })
+  win.webContents.on('did-start-loading', () => {
+    ready = false
+    finish?.(false)
+  })
   const flush = (): Promise<boolean> => {
     if (!ready || win.isDestroyed()) return Promise.resolve(true)
     if (pending) return pending

@@ -17,6 +17,12 @@ document.addEventListener('mousedown', (e) => {
 document.addEventListener('mouseup', () => {
   window.api.windowManualMoveEnd()
 })
+document.addEventListener('pointercancel', () => {
+  window.api.windowManualMoveEnd()
+})
+window.addEventListener('blur', () => {
+  window.api.windowManualMoveEnd()
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

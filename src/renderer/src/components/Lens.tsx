@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react'
 import { StopCircle, Pin, PinOff, Scan, Crop, Video, Layers } from 'lucide-react'
 import { cn } from '../lib/utils'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
 
 type AudioMode = 'mic' | 'system' | 'mixed' | 'none'
@@ -118,10 +119,9 @@ function Lens(): React.JSX.Element {
     void refreshSources()
     window.api.windowIsTopmost().then(setIsTopmost)
 
-    // Sync Theme
-    const saved = localStorage.getItem('omni-theme')
-    const isDark = saved ? saved === 'dark' : true
-    document.documentElement.classList.toggle('dark', isDark)
+    // Sync Theme across windows
+    applyThemeClass(readStoredThemeIsDark())
+    const unsubTheme = subscribeThemeSync()
 
     // Listen for storage changes to sync audio settings
     const handleStorage = (e: StorageEvent) => {
@@ -130,7 +130,10 @@ function Lens(): React.JSX.Element {
       }
     }
     window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
+    return () => {
+      unsubTheme()
+      window.removeEventListener('storage', handleStorage)
+    }
   }, [refreshSources])
 
   // Draggable Logic

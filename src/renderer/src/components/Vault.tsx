@@ -33,6 +33,7 @@ import {
 } from '../lib/workspaceAssets'
 import { ReactReader } from 'react-reader'
 import { cn } from '../lib/utils'
+import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
 
 function Vault(): React.JSX.Element {
@@ -51,10 +52,7 @@ function Vault(): React.JSX.Element {
   const selectedText = clip?.book === readingBook ? clip?.text : null
   const [page, setPage] = useState<{ book: string; location: string | number } | null>(null)
   const [tagFilter, setTagFilter] = useState<string>('')
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('omni-theme')
-    return saved ? saved === 'dark' : true
-  })
+  const [isDarkMode, setIsDarkMode] = useState(readStoredThemeIsDark)
   const [tagsMap, setTagsMap] = useState<Record<string, string[]>>({})
   const [sortMode, setSortMode] = useState<'date-desc' | 'date-asc' | 'name'>('date-desc')
   const [editingItem, setEditingItem] = useState<string | null>(null)
@@ -85,9 +83,11 @@ function Vault(): React.JSX.Element {
   }
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDarkMode)
+    applyThemeClass(isDarkMode)
     localStorage.setItem('omni-theme', isDarkMode ? 'dark' : 'light')
   }, [isDarkMode])
+
+  useEffect(() => subscribeThemeSync(setIsDarkMode), [])
 
   const toggleTopmost = async () => {
     const next = await window.api.windowToggleTopmost()

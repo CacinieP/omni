@@ -129,6 +129,14 @@ function validateUserPath(targetPath: string): string {
   return resolved
 }
 
+function rendererUrl(hash = ''): string {
+  const base =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? process.env['ELECTRON_RENDERER_URL']
+      : pathToFileURL(join(__dirname, '../renderer/index.html')).href
+  return hash ? `${base}#${hash}` : base
+}
+
 function createSplashWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 600,
@@ -147,12 +155,7 @@ function createSplashWindow(): BrowserWindow {
     }
   })
 
-  const url =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}#/splash`
-      : `file://${join(__dirname, '../renderer/index.html')}#/splash`
-
-  win.loadURL(url)
+  win.loadURL(rendererUrl('/splash'))
   win.on('ready-to-show', () => win.show())
   return win
 }
@@ -180,13 +183,7 @@ function createFlowWindow(): BrowserWindow {
   })
 
   win.on('ready-to-show', () => win.show())
-
-  const url =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}`
-      : `file://${join(__dirname, '../renderer/index.html')}`
-
-  win.loadURL(url)
+  win.loadURL(rendererUrl())
   return win
 }
 
@@ -217,12 +214,6 @@ function createEditorWindow(): BrowserWindow {
 
   win.on('ready-to-show', () => win.show())
 
-  // Load with query param to route to Editor
-  const url =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}#/editor`
-      : `file://${join(__dirname, '../renderer/index.html')}#/editor`
-
   editorAcceptsFiles = false
   flushOpenEditor = protectEditorWindow(win)
   win.webContents.on('did-start-loading', () => {
@@ -234,17 +225,15 @@ function createEditorWindow(): BrowserWindow {
     pendingEditorFile = null
     flushOpenEditor = () => Promise.resolve(true)
   })
-  win.loadURL(url)
+  win.loadURL(rendererUrl('/editor'))
 
   return win
 }
 
 function createVaultWindow(assetPath?: string): BrowserWindow {
-  const base =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? process.env['ELECTRON_RENDERER_URL']
-      : pathToFileURL(join(__dirname, '../renderer/index.html')).href
-  const url = base + '#/vault' + (assetPath ? '?' + new URLSearchParams({ open: assetPath }) : '')
+  const url = rendererUrl(
+    '/vault' + (assetPath ? '?' + new URLSearchParams({ open: assetPath }) : '')
+  )
   if (vaultWindow && !vaultWindow.isDestroyed()) {
     if (vaultWindow.isMinimized()) vaultWindow.restore()
     if (assetPath && vaultWindow.webContents.getURL() !== url) void vaultWindow.loadURL(url)
@@ -378,13 +367,7 @@ function createLensWindow(): BrowserWindow {
   }
 
   win.on('ready-to-show', () => win.show())
-
-  const url =
-    is.dev && process.env['ELECTRON_RENDERER_URL']
-      ? `${process.env['ELECTRON_RENDERER_URL']}#/lens`
-      : `file://${join(__dirname, '../renderer/index.html')}#/lens`
-
-  win.loadURL(url)
+  win.loadURL(rendererUrl('/lens'))
 
   return win
 }
@@ -431,11 +414,24 @@ app.whenReady().then(async () => {
     app.dock.setIcon(nativeImage.createFromPath(icon))
   }
 
-  // Register 'atom' protocol for local file access (bypass security for media)
-  // Note: In production you'd want more security checks here
+  const moveLoops = new WeakMap<Electron.WebContents, NodeJS.Timeout>()
+  const stopManualMove = (contents: Electron.WebContents): void => {
+    const loop = moveLoops.get(contents)
+    if (loop) {
+      clearInterval(loop)
+      moveLoops.delete(contents)
+    }
+  }
+
+  // Register 'atom' protocol for local vault media access
   protocol.handle('atom', (request) => {
-    const url = request.url.slice('atom://'.length)
-    const filePath = decodeURIComponent(url)
+    const raw = request.url.slice('atom://'.length).split(/[?#]/)[0]
+    let filePath: string
+    try {
+      filePath = decodeURIComponent(raw)
+    } catch {
+      return new Response('Bad Request', { status: 400 })
+    }
 
     // Security check
     let fullPath: string
@@ -457,6 +453,11 @@ app.whenReady().then(async () => {
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    const contents = window.webContents
+    window.on('blur', () => stopManualMove(contents))
+    window.once('closed', () => stopManualMove(contents))
+    contents.on('did-start-loading', () => stopManualMove(contents))
+    contents.on('render-process-gone', () => stopManualMove(contents))
   })
 
   app.on('web-contents-created', (_, contents) => {
@@ -999,9 +1000,7 @@ app.whenReady().then(async () => {
   })
 
   // Manual window dragging: the renderer asks us to follow the cursor from a
-  // mousedown on a .drag surface until mouseup. A 16ms polling loop is smooth
-  // enough and immune to the compositor quirks that break -webkit-app-region.
-  const moveLoops = new WeakMap<Electron.WebContents, NodeJS.Timeout>()
+  // mousedown on a .drag surface until mouseup (with blur/reload/closed cleanup).
   ipcMain.on('window:manual-move-start', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || moveLoops.has(event.sender)) return
@@ -1017,8 +1016,7 @@ app.whenReady().then(async () => {
     move()
     const interval = setInterval(() => {
       if (win.isDestroyed()) {
-        clearInterval(interval)
-        moveLoops.delete(event.sender)
+        stopManualMove(event.sender)
       } else {
         move()
       }
@@ -1027,11 +1025,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.on('window:manual-move-end', (event) => {
-    const loop = moveLoops.get(event.sender)
-    if (loop) {
-      clearInterval(loop)
-      moveLoops.delete(event.sender)
-    }
+    stopManualMove(event.sender)
   })
 
   ipcMain.on('window:close', (event) => {
