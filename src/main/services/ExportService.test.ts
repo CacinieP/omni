@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { pathToFileURL } from 'node:url'
 
 // ExportService imports electron at module level; mock just the app surface.
 vi.mock('electron', () => ({
@@ -12,12 +13,21 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { resolveMarpEntry, findChromeExecutable } from './ExportService'
+import { resolveMarpEntry, findChromeExecutable, preprocessExportMarkdown } from './ExportService'
 
 let tmp: string
+let vault: string
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'omni-export-'))
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'omni-export-')))
+  vault = join(tmp, 'My Vault')
+  mkdirSync(join(vault, 'VideoNotes', 'Library', 'My Video 演示.mp4', 'Snapshots'), {
+    recursive: true
+  })
+  writeFileSync(
+    join(vault, 'VideoNotes', 'Library', 'My Video 演示.mp4', 'Snapshots', 'Snap 1.png'),
+    'png'
+  )
 })
 
 afterAll(() => {
@@ -59,8 +69,6 @@ describe('resolveMarpEntry', () => {
 })
 
 describe('findChromeExecutable', () => {
-  // Hermetic: existence is injected, so results don't depend on what the
-  // machine/CI runner happens to have installed (GitHub runners ship Chrome).
   const none = (): boolean => false
 
   it('honors an existing CHROME_PATH override', () => {
@@ -82,5 +90,50 @@ describe('findChromeExecutable', () => {
   it('finds the first existing platform candidate', () => {
     const edge = '/usr/bin/microsoft-edge'
     expect(findChromeExecutable('linux', {}, tmp, (p) => p === edge)).toBe(edge)
+  })
+})
+
+describe('preprocessExportMarkdown', () => {
+  const encodedAtom =
+    'atom://VideoNotes/Library/My%20Video%20%E6%BC%94%E7%A4%BA.mp4/Snapshots/Snap%201.png'
+
+  it('decodes percent-encoded CJK/space atom:// paths for both PPTX and DOCX', () => {
+    const snapFile = join(
+      vault,
+      'VideoNotes',
+      'Library',
+      'My Video 演示.mp4',
+      'Snapshots',
+      'Snap 1.png'
+    )
+    const md = `![Snapshot](${encodedAtom})`
+    expect(preprocessExportMarkdown(md, vault, 'pptx')).toBe(
+      `![Snapshot](${pathToFileURL(snapFile).href})`
+    )
+    expect(preprocessExportMarkdown(md, vault, 'docx')).toBe(
+      `![Snapshot](<${snapFile.replace(/\\/g, '/')}>)`
+    )
+  })
+
+  it('preserves data: and http(s): image URIs untouched', () => {
+    const md =
+      '![inline](data:image/png;base64,iVBORw0KGgo=)\n![web](https://example.com/a.png "title")'
+    expect(preprocessExportMarkdown(md, vault, 'pptx')).toBe(md)
+    expect(preprocessExportMarkdown(md, vault, 'docx')).toBe(md)
+  })
+
+  it('rejects vault-escaping paths, absolute paths, and raw file:// references', () => {
+    expect(() => preprocessExportMarkdown('![x](../../etc/passwd)', vault, 'pptx')).toThrow(
+      /Access Denied/
+    )
+    expect(() => preprocessExportMarkdown('![x](file:///etc/passwd)', vault, 'pptx')).toThrow(
+      /Access Denied/
+    )
+    expect(() => preprocessExportMarkdown('![x](/etc/passwd)', vault, 'docx')).toThrow(
+      /Access Denied/
+    )
+    expect(() => preprocessExportMarkdown('<img src="file:///etc/passwd">', vault, 'pptx')).toThrow(
+      /Access Denied/
+    )
   })
 })

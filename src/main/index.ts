@@ -1334,6 +1334,8 @@ app.whenReady().then(async () => {
     async (event, params: { content: string; suggestedName: string }) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       try {
+        // Preflight BEFORE showing the save dialog so missing Chrome/Marp fails immediately.
+        ExportService.preflightPptx()
         const options = {
           title: 'Export to PowerPoint',
           defaultPath: `${params.suggestedName || 'export'}.pptx`,
@@ -1357,6 +1359,8 @@ app.whenReady().then(async () => {
     async (event, params: { content: string; suggestedName: string }) => {
       const win = BrowserWindow.fromWebContents(event.sender)
       try {
+        // Preflight BEFORE showing the save dialog (async, never blocks event loop).
+        await ExportService.preflightDocx()
         const options = {
           title: 'Export to Word',
           defaultPath: `${params.suggestedName || 'export'}.docx`,
