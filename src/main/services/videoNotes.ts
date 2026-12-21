@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { copyFile, mkdir, readdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { basename, extname, posix } from 'node:path'
 import { assetKind } from '../../shared/assets'
 import type { VideoNoteContext } from '../../preload'
@@ -89,6 +89,18 @@ export async function videoNoteContext(root: string, path: string): Promise<Vide
     else context.ambiguousAssetFolder = paths.legacyAssets
   }
   return context
+}
+
+/**
+ * Remove the per-video note/snapshot directory (`VideoNotes/<folder>/<name>`)
+ * when a video is deleted so a future video with the same name never silently
+ * inherits the deleted video's notes or screenshots (#74). Legacy shared
+ * `Assets/<stem>` and `<folder>/<stem>.md` are intentionally left untouched.
+ */
+export async function cleanupVideoNotes(root: string, videoPath: string): Promise<void> {
+  const paths = associationPaths(videoPath)
+  if (!paths) return
+  await rm(validatePath(root, paths.directory), { recursive: true, force: true })
 }
 
 /** Keep both old and new associations intact during a media rename. */

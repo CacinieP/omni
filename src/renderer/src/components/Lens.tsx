@@ -91,9 +91,31 @@ function Lens(): React.JSX.Element {
   const displayInfoRef = useRef<DisplayInfo>(null)
   const rafRef = useRef<number | null>(null)
   const streamsRef = useRef<MediaStream[]>([])
+  const savePromiseRef = useRef<Promise<boolean> | null>(null)
+  const resolveSaveRef = useRef<((ok: boolean) => void) | null>(null)
+
+  const refreshSources = useCallback(async (): Promise<Source[]> => {
+    try {
+      const fresh = await window.api.getScreenSources()
+      setSources(fresh)
+      return fresh
+    } catch (err: any) {
+      setAudioNotice(
+        `Could not list screen sources: ${err?.message || 'check screen-recording permission.'}`
+      )
+      return []
+    }
+  }, [])
+
+  // Keep OS-level click-through in sync whenever an overlay modal/picker/drag is active (#74).
+  const overlayInteractive =
+    showConfirm || countdown !== null || isSelecting || captureMode === 'app' || isDragging
+  useEffect(() => {
+    window.api.lensSetIgnoreMouseEvents(!overlayInteractive)
+  }, [overlayInteractive])
 
   useEffect(() => {
-    window.api.getScreenSources().then(setSources)
+    void refreshSources()
     window.api.windowIsTopmost().then(setIsTopmost)
 
     // Sync Theme
@@ -109,7 +131,7 @@ function Lens(): React.JSX.Element {
     }
     window.addEventListener('storage', handleStorage)
     return () => window.removeEventListener('storage', handleStorage)
-  }, [])
+  }, [refreshSources])
 
   // Draggable Logic
   useEffect(() => {
@@ -157,9 +179,24 @@ function Lens(): React.JSX.Element {
     if (videoRef.current) videoRef.current.srcObject = null
   }
 
-  // Stop everything if the window is closed mid-recording.
+  // Flush and wait for disk write if main intercepts a close mid-recording (#74).
+  useEffect(() => {
+    return window.api.onLensFlushRequested(async () => {
+      const recorder = mediaRecorderRef.current
+      if (recorder && recorder.state === 'recording') {
+        recorder.stop()
+      }
+      if (savePromiseRef.current) {
+        return await savePromiseRef.current
+      }
+      return true
+    })
+  }, [])
+
+  // Stop streams if the component unmounts unexpectedly.
   useEffect(() => {
     return () => {
+      window.api.lensSetRecording(false)
       if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
       cleanupStreams()
     }
@@ -169,10 +206,11 @@ function Lens(): React.JSX.Element {
   // Area mode crops the desktop stream through a canvas driven by the selected
   // screen rectangle; fullscreen/window mode records the stream directly.
   const executeCapture = useCallback(async () => {
+    const freshSources = sources.length > 0 ? sources : await refreshSources()
     const screenSource =
-      sources.find(
+      freshSources.find(
         (s) => displayInfoRef.current && s.display_id === displayInfoRef.current.displayId
-      ) || sources.find((s) => s.id.startsWith('screen'))
+      ) || freshSources.find((s) => s.id.startsWith('screen'))
     const sourceId = captureMode === 'app' ? selectedSource?.id : screenSource?.id || 'screen:0:0'
     if (!sourceId) {
       setAudioNotice('No screen source available for capture.')
@@ -245,17 +283,29 @@ function Lens(): React.JSX.Element {
 
     let recordStream: MediaStream = stream
     if (captureMode === 'area' && selection && displayInfoRef.current) {
-      // Wait until the real stream dimensions are known (Retina streams are
-      // larger than the DIP display size; scale the crop accordingly).
-      await new Promise<void>((resolve) => {
-        if (video.videoWidth > 0) return resolve()
-        video.onloadedmetadata = () => resolve()
+      // Wait until the real stream dimensions are known (bounded timeout + error handling).
+      const ready = await new Promise<boolean>((resolve) => {
+        if (video.videoWidth > 0) return resolve(true)
+        const timer = setTimeout(() => resolve(video.videoWidth > 0), 5000)
+        video.onloadedmetadata = () => {
+          clearTimeout(timer)
+          resolve(true)
+        }
+        video.onerror = () => {
+          clearTimeout(timer)
+          resolve(false)
+        }
       })
+      if (!ready || video.videoWidth <= 0) {
+        cleanupStreams()
+        setAudioNotice('Screen video stream failed to initialize.')
+        return
+      }
       const scale = video.videoWidth / displayInfoRef.current.width
-      const sx = Math.round(selection.x * scale)
-      const sy = Math.round(selection.y * scale)
-      const sw = Math.max(2, Math.round(selection.width * scale))
-      const sh = Math.max(2, Math.round(selection.height * scale))
+      const sx = Math.max(0, Math.min(video.videoWidth - 2, Math.round(selection.x * scale)))
+      const sy = Math.max(0, Math.min(video.videoHeight - 2, Math.round(selection.y * scale)))
+      const sw = Math.max(2, Math.min(video.videoWidth - sx, Math.round(selection.width * scale)))
+      const sh = Math.max(2, Math.min(video.videoHeight - sy, Math.round(selection.height * scale)))
       const canvas = document.createElement('canvas')
       canvas.width = sw
       canvas.height = sh
@@ -273,38 +323,66 @@ function Lens(): React.JSX.Element {
     }
 
     try {
-      const mediaRecorder = new MediaRecorder(recordStream, { mimeType: 'video/webm' })
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : ''
+      const mediaRecorder = mimeType
+        ? new MediaRecorder(recordStream, { mimeType })
+        : new MediaRecorder(recordStream)
       mediaRecorderRef.current = mediaRecorder
       chunksRef.current = []
+
+      savePromiseRef.current = new Promise<boolean>((resolve) => {
+        resolveSaveRef.current = resolve
+      })
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
 
-      mediaRecorder.onstop = async () => {
-        cleanupStreams()
-        const blob = new Blob(chunksRef.current, { type: 'video/webm' })
-        chunksRef.current = []
-        const buffer = await blob.arrayBuffer()
-        const fileName = `Inbox/Capture-${Date.now()}.webm`
-        try {
-          await window.api.writeBuffer(fileName, buffer)
-        } catch (e) {
-          console.error('Failed to save capture', e)
-        }
-        setRecording(false)
-        setSelection(null)
-        setIsSelecting(false)
+      mediaRecorder.onerror = () => {
+        setAudioNotice('Recording encountered an encoder error.')
       }
 
-      mediaRecorder.start()
+      mediaRecorder.onstop = async () => {
+        cleanupStreams()
+        window.api.lensSetRecording(false)
+        const blob = new Blob(chunksRef.current, { type: 'video/webm' })
+        chunksRef.current = []
+        let saved = false
+        try {
+          const buffer = await blob.arrayBuffer()
+          const fileName = `Inbox/Capture-${Date.now()}.webm`
+          await window.api.writeBuffer(fileName, buffer)
+          saved = true
+        } catch (e: any) {
+          console.error('Failed to save capture', e)
+          setAudioNotice(`Failed to save recording: ${e?.message || String(e)}`)
+        } finally {
+          setRecording(false)
+          setSelection(null)
+          setIsSelecting(false)
+          resolveSaveRef.current?.(saved)
+          resolveSaveRef.current = null
+          savePromiseRef.current = null
+        }
+      }
+
+      mediaRecorder.start(1000)
+      window.api.lensSetRecording(true)
       setRecording(true)
     } catch (e) {
       console.error(e)
+      window.api.lensSetRecording(false)
       cleanupStreams()
+      resolveSaveRef.current?.(false)
+      resolveSaveRef.current = null
+      savePromiseRef.current = null
       setAudioNotice('Recorder failed to start on this stream.')
     }
-  }, [audioMode, captureMode, selection, selectedSource, sources])
+  }, [audioMode, captureMode, selection, selectedSource, sources, refreshSources])
 
   // Phase 1: Show Confirmation
   const requestCapture = () => {
@@ -350,11 +428,20 @@ function Lens(): React.JSX.Element {
     setIsSelecting(true)
   }
 
-  const endAreaSelect = async (keep: SelectionArea) => {
+  const endAreaSelect = useCallback(async (keep: SelectionArea) => {
     setIsSelecting(false)
     setSelection(keep)
     await window.api.lensEndAreaSelect()
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!isSelecting) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') void endAreaSelect(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isSelecting, endAreaSelect])
 
   const switchMode = async (mode: 'fullscreen' | 'app') => {
     if (isSelecting) await window.api.lensEndAreaSelect()
@@ -362,6 +449,7 @@ function Lens(): React.JSX.Element {
     setSelection(null)
     setCaptureMode(mode)
     setSelectedSource(null)
+    if (mode === 'app') void refreshSources()
   }
 
   const normalizeSelection = (s: SelectionArea): SelectionArea => {
@@ -529,7 +617,13 @@ function Lens(): React.JSX.Element {
 
       {/* Audio degradation notice */}
       {audioNotice && !isSelecting && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md bg-black/80 text-white text-[10px] px-4 py-2 rounded-xl border border-white/20 no-drag pointer-events-auto">
+        <div
+          onMouseEnter={() => window.api.lensSetIgnoreMouseEvents(false)}
+          onMouseLeave={() => {
+            if (!overlayInteractive) window.api.lensSetIgnoreMouseEvents(true)
+          }}
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md bg-black/80 text-white text-[10px] px-4 py-2 rounded-xl border border-white/20 no-drag pointer-events-auto"
+        >
           {audioNotice}
           <button onClick={() => setAudioNotice(null)} className="ml-2 text-primary font-bold">
             ✕
@@ -540,6 +634,10 @@ function Lens(): React.JSX.Element {
       {/* Draggable Toolbar */}
       <div
         ref={toolbarRef}
+        onMouseEnter={() => window.api.lensSetIgnoreMouseEvents(false)}
+        onMouseLeave={() => {
+          if (!overlayInteractive) window.api.lensSetIgnoreMouseEvents(true)
+        }}
         className={cn(
           'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20 pointer-events-auto',
           compact ? 'gap-2' : 'gap-4',

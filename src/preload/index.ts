@@ -103,6 +103,24 @@ const api = {
       displayId: string
     } | null>,
   lensEndAreaSelect: () => ipcRenderer.invoke('lens:end-area-select'),
+  lensSetIgnoreMouseEvents: (ignore: boolean) => ipcRenderer.send('lens:set-ignore-mouse', ignore),
+  lensSetRecording: (active: boolean) => ipcRenderer.send('lens:set-recording', active),
+  onLensFlushRequested: (flush: () => Promise<boolean>) => {
+    const listener = async (): Promise<void> => {
+      let ok = false
+      try {
+        ok = await flush()
+      } catch (error) {
+        console.error('Lens recording flush failed', error)
+      } finally {
+        ipcRenderer.send('lens:flush-result', ok)
+      }
+    }
+    ipcRenderer.on('lens:flush-request', listener)
+    return () => {
+      ipcRenderer.removeListener('lens:flush-request', listener)
+    }
+  },
   getFiles: (dir: string) => ipcRenderer.invoke('fs:read-dir', dir) as Promise<FileEntry[]>,
   readFile: (path: string) => ipcRenderer.invoke('fs:read-file', path),
   readNote,

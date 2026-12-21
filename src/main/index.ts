@@ -35,7 +35,11 @@ import { Readability } from '@mozilla/readability'
 import { importExtensions, type ImportTarget } from '../shared/assets'
 import { formatLocalDate, isSummaryDue } from '../shared/pomodoro'
 import { importAssets } from './services/importAssets'
-import { assertVideoRenameAllowed, videoNoteContext } from './services/videoNotes'
+import {
+  assertVideoRenameAllowed,
+  cleanupVideoNotes,
+  videoNoteContext
+} from './services/videoNotes'
 import { VaultFiles } from './services/vaultFiles'
 import { ExportService } from './services/ExportService'
 import { SecretStore } from './services/SecretStore'
@@ -59,6 +63,10 @@ let lensWindow: BrowserWindow | null = null
 let lensPrevBounds: Electron.Rectangle | null = null
 let lensConstraining = false
 let lensDisplayHooked = false
+let lensRecording = false
+let lensClosePending = false
+let lensCloseApproved = false
+let lensFlushResolve: ((ok: boolean) => void) | null = null
 
 // Keep the Lens overlay inside the matching display's work area (#60): an
 // always-on-top transparent window must never strand its toolbar off-screen
@@ -302,13 +310,61 @@ function createLensWindow(): BrowserWindow {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
-      contextIsolation: true
+      contextIsolation: true,
+      backgroundThrottling: false
     }
   })
 
   // Keep the Lens toolbar/overlays out of its own recordings (macOS/Windows
   // exclude content-protected windows from screen capture).
   win.setContentProtection(true)
+  // True OS-level click-through on transparent areas; interactive surfaces in
+  // Lens.tsx toggle ignore=false on hover/modal (#74).
+  win.setIgnoreMouseEvents(true, { forward: true })
+
+  // Guard closing while a screen recording is active so stopping & saving the
+  // WebM buffer completes before the BrowserWindow is destroyed (#74).
+  lensRecording = false
+  lensClosePending = false
+  lensCloseApproved = false
+  win.on('close', async (event) => {
+    if (!lensRecording || lensCloseApproved || win.webContents.isCrashed()) return
+    event.preventDefault()
+    if (lensClosePending) return
+    lensClosePending = true
+    await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        lensFlushResolve = null
+        resolve(false)
+      }, 15000)
+      lensFlushResolve = (ok) => {
+        clearTimeout(timer)
+        resolve(ok)
+      }
+      try {
+        win.webContents.send('lens:flush-request')
+      } catch {
+        clearTimeout(timer)
+        lensFlushResolve = null
+        resolve(false)
+      }
+    })
+    lensClosePending = false
+    if (!win.isDestroyed()) {
+      lensCloseApproved = true
+      win.close()
+    }
+  })
+
+  win.once('closed', () => {
+    lensWindow = null
+    lensPrevBounds = null
+    lensRecording = false
+    lensClosePending = false
+    lensCloseApproved = false
+    lensFlushResolve?.(false)
+    lensFlushResolve = null
+  })
 
   // Window constraints (#60): re-clamp on user resize/move and on display
   // changes (resolution / Dock / menu bar).
@@ -484,14 +540,14 @@ app.whenReady().then(async () => {
     }))
   })
 
-  // Area selection: temporarily blow the Lens window up to the primary display
-  // so the drag rectangle is in real screen coordinates, then restore it. The
-  // renderer crops the captured stream to that rectangle.
+  // Area selection: temporarily blow the Lens window up to the matching display
+  // so the drag rectangle is in real screen coordinates, then restore it.
   ipcMain.handle('lens:begin-area-select', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return null
-    const display = screen.getPrimaryDisplay()
+    const display = screen.getDisplayMatching(win.getBounds())
     lensPrevBounds = win.getBounds()
+    win.setIgnoreMouseEvents(false)
     win.setBounds(display.bounds)
     return {
       width: display.size.width,
@@ -506,8 +562,25 @@ app.whenReady().then(async () => {
       win.setBounds(lensPrevBounds)
       lensPrevBounds = null
       constrainLensBounds(win)
+      win.setIgnoreMouseEvents(true, { forward: true })
     }
     return true
+  })
+
+  ipcMain.on('lens:set-ignore-mouse', (event, ignore: boolean) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win && !win.isDestroyed()) {
+      win.setIgnoreMouseEvents(Boolean(ignore), { forward: true })
+    }
+  })
+
+  ipcMain.on('lens:set-recording', (_, active: boolean) => {
+    lensRecording = Boolean(active)
+  })
+
+  ipcMain.on('lens:flush-result', (_, ok: boolean) => {
+    lensFlushResolve?.(ok === true)
+    lensFlushResolve = null
   })
 
   ipcMain.handle('fs:read-dir', async (_, subDir: string) => {
@@ -583,6 +656,11 @@ app.whenReady().then(async () => {
         editorWindow.webContents.send('fs:file-changed', { path, newPath })
       }
     })
+    if (!newPath) {
+      await cleanupVideoNotes(OMNI_ROOT, path).catch((err) =>
+        console.warn('Failed to clean up deleted video notes:', err)
+      )
+    }
     return true
   }
 
