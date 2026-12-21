@@ -24,6 +24,7 @@ import trayTemplate from '../../resources/trayTemplate.png?asset'
 import trayColor from '../../resources/tray.png?asset'
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
+import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 // import { chromium } from 'playwright' // Removed
@@ -32,6 +33,7 @@ import { JSDOM } from 'jsdom'
 import { Readability } from '@mozilla/readability'
 
 import { importExtensions, type ImportTarget } from '../shared/assets'
+import { formatLocalDate, isSummaryDue } from '../shared/pomodoro'
 import { importAssets } from './services/importAssets'
 import { assertVideoRenameAllowed, videoNoteContext } from './services/videoNotes'
 import { VaultFiles } from './services/vaultFiles'
@@ -41,10 +43,11 @@ import { protectEditorWindow } from './services/editorLifecycle'
 import { readNoteFile } from './services/noteFiles'
 import { assertNotInternalVaultFile, validatePath as validatePathOf } from './services/paths'
 import { normalizeApiBase } from './services/apiBase'
-import { mergeAiSettings } from './services/aiSettings'
 import { clampLensBounds, lensInitialBounds } from './services/lensBounds'
 import { assertSafeClipTarget, assertSafeClipUrl } from './services/clipUrlGuard'
 import { LocalAiConfig } from './services/localAiConfig'
+import { SettingsStore } from './services/settingsStore'
+import { decodeVaultMediaPath, detectImageMime } from './services/mediaHelpers'
 
 let flowWindow: BrowserWindow | null = null
 let editorWindow: BrowserWindow | null = null
@@ -95,6 +98,10 @@ try {
 }
 
 let vaultFiles = new VaultFiles(OMNI_ROOT)
+let settingsStore = new SettingsStore(OMNI_ROOT, (section, apiKey, url) =>
+  secretStore.setKey(section, apiKey, url)
+)
+let summaryTimer: NodeJS.Timeout | null = null
 
 // The vault layout is created on startup and on every root change so a fresh
 // install (or a moved root) never hits ENOENT on Tags.json / Logs writes.
@@ -586,136 +593,75 @@ app.whenReady().then(async () => {
 
   // --- Pomodoro Summary Scheduler ---
 
-  async function getSettings() {
-    const defaults = {
-      pomodoro: {
-        dailyTime: '22:00',
-        weeklyTime: '20:00',
-        weeklyDay: 0, // Sunday
-        lastDaily: '',
-        lastWeekly: ''
-      },
-      ai: {
-        vlm: { url: '', apiKey: '', modelName: '', ocrPrompt: '' },
-        text: { url: '', apiKey: '', modelName: '' },
-        asr: { enginePath: '', modelPath: '', language: '' }
-      }
-    }
-    try {
-      const data = await fs.readFile(join(OMNI_ROOT, 'Settings.json'), 'utf-8')
-      const parsed = JSON.parse(data)
-      // Merge over defaults so settings files written by older versions
-      // (missing ai/pomodoro sections) don't explode on first access.
-      const merged = {
-        pomodoro: { ...defaults.pomodoro, ...(parsed?.pomodoro ?? {}) },
-        ai: { ...defaults.ai, ...(parsed?.ai ?? {}) }
-      }
-      // Migrate legacy plaintext keys out of the vault into the encrypted store
-      // and drop the apiKey field from the file entirely (empty or not).
-      let migrated = false
-      for (const section of ['vlm', 'text'] as const) {
-        const sectionData = (merged.ai as any)[section] ?? {}
-        if (typeof sectionData.apiKey === 'string' && sectionData.apiKey !== '') {
-          await secretStore.setKey(section, sectionData.apiKey, sectionData.url)
-          migrated = true
-        }
-        if ('apiKey' in sectionData) {
-          delete sectionData.apiKey
-          migrated = true
-        }
-      }
-      // Drop executable paths from vault Settings.json; local binary paths live
-      // in userData (LocalAiConfig) so a synced vault cannot set host binaries.
-      const asrLegacy = merged.ai.asr as any
-      for (const localField of ['localModelPath', 'enginePath', 'modelPath'] as const) {
-        if (localField in (asrLegacy ?? {})) {
-          delete asrLegacy[localField]
-          migrated = true
-        }
-      }
-      if (migrated) {
-        await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(merged, null, 2))
-      }
-      return merged
-    } catch {
-      return defaults
-    }
-  }
-
   async function checkSummaries() {
-    const settings = await getSettings()
+    const settings = await settingsStore.get()
     const now = new Date()
-    const currentTime = now.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    })
-    const today = now.toISOString().split('T')[0]
-    const currentDay = now.getDay()
+    const today = formatLocalDate(now)
 
     // Daily Summary Check
-    if (currentTime === settings.pomodoro.dailyTime && settings.pomodoro.lastDaily !== today) {
+    if (isSummaryDue(now, settings.pomodoro.dailyTime, settings.pomodoro.lastDaily)) {
       new Notification({
         title: 'Omni Daily Summary',
         body: "It's time to review your focus achievements for today!"
       }).show()
 
-      settings.pomodoro.lastDaily = today
-      await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+      await settingsStore.updatePomodoro({ lastDaily: today })
     }
 
     // Weekly Summary Check
     if (
-      currentDay === settings.pomodoro.weeklyDay &&
-      currentTime === settings.pomodoro.weeklyTime &&
-      settings.pomodoro.lastWeekly !== today
+      isSummaryDue(
+        now,
+        settings.pomodoro.weeklyTime,
+        settings.pomodoro.lastWeekly,
+        settings.pomodoro.weeklyDay
+      )
     ) {
       new Notification({
         title: 'Omni Weekly Review',
         body: "Your week in review is ready. Let's see your progress!"
       }).show()
 
-      settings.pomodoro.lastWeekly = today
-      await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+      await settingsStore.updatePomodoro({ lastWeekly: today })
     }
   }
 
-  setInterval(checkSummaries, 60000) // Check every minute
+  summaryTimer = setInterval(() => {
+    void checkSummaries().catch((err) => console.error('Summary check failed:', err))
+  }, 60000)
 
   ipcMain.handle('pomodoro:get-settings', async () => {
-    return (await getSettings()).pomodoro
+    return (await settingsStore.get()).pomodoro
   })
 
   ipcMain.handle('pomodoro:update-settings', async (_, newSettings) => {
-    const settings = await getSettings()
-    settings.pomodoro = { ...settings.pomodoro, ...newSettings }
-    await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    await settingsStore.updatePomodoro(newSettings ?? {})
     return true
   })
 
   ipcMain.handle('ai:get-settings', async () => {
-    const ai = (await getSettings()).ai as any
+    const ai = (await settingsStore.get()).ai
     const localAsr = await localAiConfig.getAsrPaths()
-    const vlmUrl = ai.vlm?.url ?? ''
-    const textUrl = ai.text?.url ?? ''
+    const vlmUrl = ai.vlm.url
+    const textUrl = ai.text.url
     return {
       vlm: {
         url: vlmUrl,
-        modelName: ai.vlm?.modelName ?? '',
-        ocrPrompt: ai.vlm?.ocrPrompt ?? '',
+        modelName: ai.vlm.modelName,
+        ocrPrompt: ai.vlm.ocrPrompt,
         hasKey: await secretStore.hasKey('vlm', vlmUrl),
         keyHint: await secretStore.keyHint('vlm', vlmUrl)
       },
       text: {
         url: textUrl,
-        modelName: ai.text?.modelName ?? '',
+        modelName: ai.text.modelName,
         hasKey: await secretStore.hasKey('text', textUrl),
         keyHint: await secretStore.keyHint('text', textUrl)
       },
       asr: {
         enginePath: localAsr.enginePath,
         modelPath: localAsr.modelPath,
-        language: ai.asr?.language ?? ''
+        language: ai.asr.language
       }
     }
   })
@@ -740,12 +686,11 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('ai:update-settings', async (_, newSettings) => {
-    const settings = await getSettings()
+    const current = await settingsStore.get()
     const incoming = JSON.parse(JSON.stringify(newSettings ?? {}))
     for (const section of ['vlm', 'text'] as const) {
       const data = incoming[section]
-      const effectiveUrl =
-        typeof data?.url === 'string' ? data.url : ((settings.ai as any)?.[section]?.url ?? '')
+      const effectiveUrl = typeof data?.url === 'string' ? data.url : current.ai[section].url
       // Non-empty key writes to the encrypted store bound to the endpoint origin
       if (data && typeof data.apiKey === 'string' && data.apiKey !== '') {
         await secretStore.setKey(section, data.apiKey, effectiveUrl)
@@ -761,19 +706,14 @@ app.whenReady().then(async () => {
       delete incoming.asr.enginePath
       delete incoming.asr.modelPath
     }
-    // Strip secrets/derived fields and deep-merge so a partial update (e.g.
-    // saving only the API key) never wipes a section's other fields.
-    settings.ai = mergeAiSettings(settings.ai, incoming)
-    delete settings.ai.asr.enginePath
-    delete settings.ai.asr.modelPath
-    await fs.writeFile(join(OMNI_ROOT, 'Settings.json'), JSON.stringify(settings, null, 2))
+    await settingsStore.updateAi(incoming)
     return true
   })
 
   // Detect available models on an OpenAI-compatible endpoint (GET /models).
   ipcMain.handle('ai:list-models', async (_, section: 'vlm' | 'text') => {
-    const settings = await getSettings()
-    const config = (settings.ai as any)?.[section]
+    const settings = await settingsStore.get()
+    const config = settings.ai[section]
     if (!config?.url) {
       throw new Error('Missing endpoint URL or API key')
     }
@@ -813,7 +753,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('ai:vlm-ocr', async (_, filePath: string) => {
-    const settings = await getSettings()
+    const settings = await settingsStore.get()
     const config = settings.ai.vlm
     if (!config?.url) {
       throw new Error('VLM Settings missing (URL or API Key)')
@@ -824,10 +764,11 @@ app.whenReady().then(async () => {
     }
 
     try {
-      const cleanPath = filePath.replace('atom://', '')
-      const fullPath = validatePath(cleanPath)
+      const cleanPath = decodeVaultMediaPath(filePath)
+      const fullPath = validateUserPath(cleanPath)
       const fileBuffer = await fs.readFile(fullPath)
       const base64Image = fileBuffer.toString('base64')
+      const mimeType = detectImageMime(fullPath, fileBuffer)
 
       const response = await fetch(`${normalizeApiBase(config.url)}/chat/completions`, {
         method: 'POST',
@@ -848,7 +789,7 @@ app.whenReady().then(async () => {
                     config.ocrPrompt ||
                     'Extract all text from this image, preserving the original language (中文内容用中文输出). If it is code, return ONLY the code. Use markdown.'
                 },
-                { type: 'image_url', image_url: { url: `data:image/png;base64,${base64Image}` } }
+                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Image}` } }
               ]
             }
           ]
@@ -869,7 +810,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('ai:text-chat', async (_, messages: any[]) => {
-    const settings = await getSettings()
+    const settings = await settingsStore.get()
     const config = settings.ai.text
     if (!config?.url) {
       throw new Error('Text AI Settings missing (URL or API Key)')
@@ -907,7 +848,7 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('ai:asr-transcribe', async (_, videoPath: string) => {
-    const settings = await getSettings()
+    const settings = await settingsStore.get()
     const localAsr = await localAiConfig.getAsrPaths()
     const config = { ...settings.ai.asr, ...localAsr }
     if (!config.enginePath) {
@@ -916,28 +857,25 @@ app.whenReady().then(async () => {
 
     let audioPath: string | null = null
     try {
-      const cleanPath = videoPath.replace('atom://', '')
-      const fullVideoPath = validatePath(cleanPath)
-      audioPath = fullVideoPath.replace(/\.[^/.]+$/, '') + '_temp.wav'
+      const cleanPath = decodeVaultMediaPath(videoPath)
+      const fullVideoPath = validateUserPath(cleanPath)
+      audioPath = join(os.tmpdir(), `omni-asr-${randomUUID()}.wav`)
 
       const execFileAsync = promisify(execFile)
+      const execOptions = { maxBuffer: 32 * 1024 * 1024, timeout: 10 * 60 * 1000 }
 
-      // 1. Extract audio (execFile: no shell, so file names cannot inject commands)
+      // 1. Extract audio (execFile: no shell, temp WAV isolated in os.tmpdir())
       try {
-        await execFileAsync('ffmpeg', [
-          '-i',
-          fullVideoPath,
-          '-ar',
-          '16000',
-          '-ac',
-          '1',
-          '-c:a',
-          'pcm_s16le',
-          audioPath,
-          '-y'
-        ])
-      } catch {
-        throw new Error('FFmpeg failed or not found. Please install FFmpeg to use ASR features.')
+        await execFileAsync(
+          'ffmpeg',
+          ['-i', fullVideoPath, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', audioPath, '-y'],
+          execOptions
+        )
+      } catch (err: any) {
+        if (err?.code === 'ENOENT') {
+          throw new Error('FFmpeg not found. Please install FFmpeg and ensure it is on PATH.')
+        }
+        throw new Error(`FFmpeg audio extraction failed: ${err?.message || String(err)}`)
       }
 
       // 2. Transcribe (whisper.cpp: -m model, -f audio, -l language)
@@ -948,7 +886,7 @@ app.whenReady().then(async () => {
         ...(config.language ? ['-l', config.language] : []),
         '--no-timestamps'
       ]
-      const { stdout } = await execFileAsync(config.enginePath, args)
+      const { stdout } = await execFileAsync(config.enginePath, args, execOptions)
 
       return stdout || 'No speech detected.'
     } catch (e: any) {
@@ -1301,6 +1239,9 @@ app.whenReady().then(async () => {
     await fs.rename(configTemp, CONFIG_PATH)
     OMNI_ROOT = newRoot
     vaultFiles = new VaultFiles(OMNI_ROOT)
+    settingsStore = new SettingsStore(OMNI_ROOT, (section, apiKey, url) =>
+      secretStore.setKey(section, apiKey, url)
+    )
     return OMNI_ROOT
   })
 
@@ -1402,5 +1343,9 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  if (summaryTimer) {
+    clearInterval(summaryTimer)
+    summaryTimer = null
+  }
   globalShortcut.unregisterAll()
 })

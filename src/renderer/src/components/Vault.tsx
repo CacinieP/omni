@@ -62,6 +62,7 @@ function Vault(): React.JSX.Element {
   const [showTagInput, setShowTagInput] = useState<string | null>(null)
   const [newTag, setNewTag] = useState('')
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
+  const [analyzingPath, setAnalyzingPath] = useState<string | null>(null)
   // The fullscreen player's own <video>; document.querySelector('video') used
   // to hit the first grid thumbnail instead, so speed buttons did nothing.
   const playerVideoRef = useRef<HTMLVideoElement>(null)
@@ -182,10 +183,9 @@ function Vault(): React.JSX.Element {
   }
 
   const handleAiAnalysis = async (file: { name: string; path: string }) => {
+    if (analyzingPath) return
+    setAnalyzingPath(file.path)
     try {
-      const btn = document.getElementById(`analyze-${file.path}`)
-      if (btn) btn.style.animation = 'pulse 1s infinite'
-
       const text = await window.api.aiVlmOCR(file.path)
       const noteName =
         file.name.replace(/\.[^/.]+$/, '') +
@@ -196,10 +196,11 @@ function Vault(): React.JSX.Element {
       await window.api.createNote(notePath, content)
       alert(`Analysis complete! Created: ${noteName}`)
 
-      if (btn) btn.style.animation = ''
-      loadLibrary()
+      await loadLibrary()
     } catch (e: any) {
       alert(`Analysis failed: ${e.message}`)
+    } finally {
+      setAnalyzingPath(null)
     }
   }
 
@@ -827,12 +828,15 @@ function Vault(): React.JSX.Element {
                       </button>
                       {media.name.match(/\.(png|jpg|jpeg|webp)$/i) && (
                         <button
-                          id={`analyze-${media.path}`}
+                          disabled={!!analyzingPath}
                           onClick={(e) => {
                             e.stopPropagation()
-                            handleAiAnalysis(media)
+                            void handleAiAnalysis(media)
                           }}
-                          className="p-1.5 bg-black/50 hover:bg-purple-500 text-white rounded-lg backdrop-blur"
+                          className={cn(
+                            'p-1.5 bg-black/50 hover:bg-purple-500 text-white rounded-lg backdrop-blur disabled:opacity-50',
+                            analyzingPath === media.path && 'animate-pulse bg-purple-500'
+                          )}
                           title="AI Analysis"
                         >
                           <ScanText className="w-3 h-3" />
