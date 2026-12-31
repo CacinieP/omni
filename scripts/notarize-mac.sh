@@ -3,8 +3,10 @@
 # artifacts (Omni.app inside ZIP + DMG, plus DMG itself) and generate SHA256SUMS.
 #
 # Auth (in priority order):
-#   1. Keychain profile: NOTARY_PROFILE
-#   2. Env vars: APPLE_ID + APPLE_PASSWORD + APPLE_TEAM_ID
+#   1. App Store Connect API Key: ASC_KEY_ID + ASC_ISSUER_ID + ASC_KEY_PATH
+#      (ASC_KEY_PATH defaults to ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8)
+#   2. Keychain profile: NOTARY_PROFILE
+#   3. Env vars: APPLE_ID + APPLE_PASSWORD + APPLE_TEAM_ID
 #
 # Optional flags:
 #   NOTARIZE=0   Build, sign, verify and package without submitting to Apple.
@@ -46,14 +48,21 @@ echo "==> Signing identity: $IDENTITY"
 
 notary_args=()
 if [ "$NOTARIZE" = "1" ]; then
-  if [ -n "$PROFILE" ] && xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
+  ASC_KEY_FILE="${ASC_KEY_PATH:-}"
+  if [ -z "$ASC_KEY_FILE" ] && [ -n "${ASC_KEY_ID:-}" ]; then
+    ASC_KEY_FILE="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+  fi
+  if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "$ASC_KEY_FILE" ] && [ -f "$ASC_KEY_FILE" ]; then
+    echo "==> Using App Store Connect API Key ($ASC_KEY_ID)"
+    notary_args=(--key "$ASC_KEY_FILE" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+  elif [ -n "$PROFILE" ] && xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
     echo "==> Using notarytool keychain profile: $PROFILE"
     notary_args=(--keychain-profile "$PROFILE")
   elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
     echo "==> Using APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID credentials"
     notary_args=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
   else
-    echo "FATAL: Set NOTARY_PROFILE (xcrun notarytool store-credentials) or APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID." >&2
+    echo "FATAL: Set ASC_KEY_ID/ASC_ISSUER_ID (+ ASC_KEY_PATH), NOTARY_PROFILE, or APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID." >&2
     exit 1
   fi
 fi

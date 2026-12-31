@@ -4,9 +4,10 @@ name: Release
 #
 # Triggered ONLY via workflow_dispatch (the GitHub Actions "Run workflow"
 # button) to keep releases opt-in and avoid burning Actions minutes on every
-# tag push. Configure the 6 Apple signing/notarization secrets in repo settings:
-#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, KEYCHAIN_PASSWORD,
-#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+# tag push. Configure Apple signing secrets (APPLE_CERTIFICATE,
+# APPLE_CERTIFICATE_PASSWORD, KEYCHAIN_PASSWORD) plus notarization secrets —
+# either App Store Connect API Key (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8;
+# recommended) or Apple ID credentials (APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID).
 #
 # If no `tag` is supplied, it defaults to `v<version>` read from package.json.
 
@@ -70,7 +71,7 @@ jobs:
           EXISTING_KEYCHAINS=$(security list-keychains -d user | tr -d '"' | xargs)
           security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
           security default-keychain -s "$KEYCHAIN_PATH"
-          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/certificate.p12"
           security import "$RUNNER_TEMP/certificate.p12" \
             -k "$KEYCHAIN_PATH" \
             -P "$APPLE_CERTIFICATE_PASSWORD" \
@@ -78,11 +79,18 @@ jobs:
             -T /usr/bin/security
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           rm -f "$RUNNER_TEMP/certificate.p12"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -qF 'Developer ID Application:'; then
+            echo "FATAL: Imported certificate does not provide a valid 'Developer ID Application' signing identity." >&2
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+            exit 1
+          fi
           echo "CSC_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           echo "MAC_SIGNED=1" >> "$GITHUB_ENV"
 
       - name: Build macOS app
         if: runner.os == 'macOS'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           if [ "${MAC_SIGNED:-0}" = "1" ]; then
@@ -91,7 +99,11 @@ jobs:
             app=$(find dist -maxdepth 2 -type d -name Omni.app -print -quit)
             codesign --verify --deep --strict "$app"
             CODESIGN_INFO=$(codesign -dv --verbose=4 "$app" 2>&1)
+            grep -q 'Authority=Developer ID Application:' <<< "$CODESIGN_INFO"
             grep -q 'flags=0x10000(runtime)' <<< "$CODESIGN_INFO"
+            if [ -n "${APPLE_TEAM_ID:-}" ]; then
+              grep -q "TeamIdentifier=$APPLE_TEAM_ID" <<< "$CODESIGN_INFO"
+            fi
           else
             CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac:local
           fi
@@ -110,6 +122,9 @@ jobs:
       - name: Notarize and package macOS DMG & ZIP
         if: runner.os == 'macOS' && env.MAC_SIGNED == '1'
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -123,20 +138,30 @@ jobs:
           trap 'rm -rf "$STAGE"' EXIT
 
           CAN_NOTARIZE=0
-          if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+          NOTARY_ARGS=()
+          if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_KEY_P8:-}" ]; then
+            KEY_FILE="$STAGE/AuthKey_${ASC_KEY_ID}.p8"
+            if printf '%s' "$ASC_KEY_P8" | grep -q 'BEGIN PRIVATE KEY'; then
+              printf '%s\n' "$ASC_KEY_P8" > "$KEY_FILE"
+            else
+              printf '%s' "$ASC_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY_FILE"
+            fi
+            chmod 600 "$KEY_FILE"
+            NOTARY_ARGS=(--key "$KEY_FILE" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
             CAN_NOTARIZE=1
+            echo "Using App Store Connect API Key ($ASC_KEY_ID) for notarization."
+          elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+            NOTARY_ARGS=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+            CAN_NOTARIZE=1
+            echo "Using Apple ID credentials for notarization."
           else
-            echo "APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID secrets missing — skipping notarization."
+            echo "Apple notarization secrets missing (ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_P8 or APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID) — skipping notarization."
           fi
 
           if [ "$CAN_NOTARIZE" = "1" ]; then
             echo "Notarizing $APP ..."
             ditto -c -k --keepParent "$APP" "$STAGE/Omni-app.zip"
-            xcrun notarytool submit "$STAGE/Omni-app.zip" \
-              --apple-id "$APPLE_ID" \
-              --password "$APPLE_PASSWORD" \
-              --team-id "$APPLE_TEAM_ID" \
-              --wait
+            xcrun notarytool submit "$STAGE/Omni-app.zip" "${NOTARY_ARGS[@]}" --wait
             xcrun stapler staple "$APP"
             xcrun stapler validate "$APP"
             spctl --assess --type execute --verbose "$APP"
@@ -149,18 +174,19 @@ jobs:
           ln -s /Applications "$STAGE/dmg/Applications"
           hdiutil create -volname "Omni ${VERSION}" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG_OUT"
 
-          IDENTITY=$(security find-identity -v -p codesigning "$CSC_KEYCHAIN" | grep 'Developer ID Application:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          IDENTITY=$(security find-identity -v -p codesigning "$CSC_KEYCHAIN" | grep 'Developer ID Application:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          if [ -z "$IDENTITY" ]; then
+            echo "FATAL: Developer ID Application identity not found in $CSC_KEYCHAIN." >&2
+            exit 1
+          fi
           codesign --force --sign "$IDENTITY" --keychain "$CSC_KEYCHAIN" --timestamp "$DMG_OUT"
 
           if [ "$CAN_NOTARIZE" = "1" ]; then
             echo "Notarizing $DMG_OUT ..."
-            xcrun notarytool submit "$DMG_OUT" \
-              --apple-id "$APPLE_ID" \
-              --password "$APPLE_PASSWORD" \
-              --team-id "$APPLE_TEAM_ID" \
-              --wait
+            xcrun notarytool submit "$DMG_OUT" "${NOTARY_ARGS[@]}" --wait
             xcrun stapler staple "$DMG_OUT"
             xcrun stapler validate "$DMG_OUT"
+            spctl --assess --type open --context context:primary-signature --verbose "$DMG_OUT"
           fi
 
       - name: Build Windows installer (NSIS)
