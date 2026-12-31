@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 — 2026-12-31
+
+- **macOS 图标与品牌资产** (#97) · 新增原生 Icon Composer `build/icon.icon` 包并接入 `electron-builder` 的 `Assets.car` / `CFBundleIconName` 打包链路，解决 macOS 26/27 图标黑底未填满问题；为 `app.dock.setIcon` 补齐 `is.dev` 守卫防止正式包运行时覆盖原生图标；重制完整无损抠图的满幅 Windows `.ico`、全尺寸回退 `.icns` 及高分菜单栏 `trayTemplate` 图标。
+- **开屏动画与无闪烁启动** (#97) · 为透明开屏窗补充 `hasShadow: false` 消除 macOS 600×400 矩形灰影盒；并行预加载主窗口并基于 `ready-to-show` 协调平滑交叉淡出衔接，紧裁并清洗开屏图白边（1.17 MB → 262 KB），同步前置主题初始化与 `colorScheme` 并移除外链 Google Fonts 消除首屏闪白与 FOUT。
+- **交互回归与界面打磨** (#97) · 修复 Lens 区域录屏拖拽松手即取消的回归缺陷与工具条拖拽延迟，优化确认/倒计时弹层在小窗下的呈现；修复 VideoEditor 默认 1200px 宽度下工具栏右侧 `Snapshot` 按钮被裁切与 `History` 弹层错位；全面补齐 FindReplace、MindMap、TextNode 与 Vault EPUB 阅读器的明暗主题适配及 `.ProseMirror` 列表/行内代码/链接排版，单元测试扩充至 136 项。
+- **工程与依赖更新** (#94, #95, #96) · 冒烟测试增加主框架就绪重试，更新 TipTap `3.35.3`、`lucide-react 1.96.0`、`marked 18.4.4`、`vite 8.4.6` 及 `softprops/action-gh-release 3.1.1`。
+- **安装包** · 提供 Apple Silicon 的 macOS DMG / ZIP 和 Windows x64 的 NSIS 安装程序（附 `SHA256SUMS.txt`）。macOS 版使用 Developer ID Application 签名并通过 Apple 公证（App 与 DMG 均附票据）。
+
 ## 1.3.0 — 2026-12-21
 
 - **安全与隔离加固** (#70, #77) · 网页剪藏阻断内网/私网 SSRF 与危险重定向，净化渲染 HTML 与外部链接协议；收紧 `atom://` 资源协议与主进程 IPC 入参校验，强化资料库路径隔离。
