@@ -63,6 +63,25 @@ export function VideoEditor({
   const [snapshots, setSnapshots] = useState<string[]>([])
   const [snapshotTimes, setSnapshotTimes] = useState<Record<string, number>>({})
   const [historyOpen, setHistoryOpen] = useState(false)
+  const historyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!historyOpen) return
+    const onDown = (e: MouseEvent): void => {
+      if (historyRef.current && !historyRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setHistoryOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [historyOpen])
   const [playbackRate, setPlaybackRate] = useState(1)
   const [snapshotMode, setSnapshotMode] = useState<'full' | 'area'>('full')
   const [isSelecting, setIsSelecting] = useState(false)
@@ -393,31 +412,6 @@ export function VideoEditor({
 
   return (
     <div className="flex h-full bg-background text-foreground overflow-hidden relative">
-      {historyOpen && (
-        <div className="absolute top-[72px] left-6 w-96 max-h-80 overflow-y-auto custom-scrollbar bg-card border border-border/50 rounded-2xl shadow-2xl z-50 p-2 space-y-1">
-          {historyEntries.length === 0 && (
-            <p className="text-[10px] text-muted-foreground px-2 py-1">
-              No timestamped records in this note yet.
-            </p>
-          )}
-          {historyEntries.map((e) => (
-            <button
-              key={e.time}
-              onClick={() => {
-                seekTo(e.time)
-                setHistoryOpen(false)
-              }}
-              className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-muted transition-colors"
-              title={`Jump to ${formatTime(e.time)}`}
-            >
-              <span className="font-mono text-[10px] font-black text-primary">
-                [{formatTime(e.time)}]
-              </span>
-              <span className="ml-2 text-[10px] text-muted-foreground">{e.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
       {/* Video Stage */}
       <div className="flex-1 flex flex-col bg-matte-black relative group min-w-0">
         <div className="flex-1 relative flex items-center justify-center transition-all duration-700">
@@ -514,7 +508,7 @@ export function VideoEditor({
               {/* Track Background */}
               <div className="absolute inset-0 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-primary origin-left shadow-[0_0_10px_rgba(var(--primary),0.5)]"
+                  className="h-full bg-primary origin-left shadow-[0_0_10px_hsl(var(--primary)/0.5)]"
                   style={{
                     transform: `scaleX(${Number.isFinite(duration) && duration > 0 ? Math.min(1, currentTime / duration) : 0})`
                   }}
@@ -664,87 +658,112 @@ export function VideoEditor({
         )}
 
         {/* Intelligent Tools Ribbon */}
-        <div className="px-6 py-4 border-b border-border/20 flex gap-2 items-center overflow-x-auto no-scrollbar">
+        <div className="px-4 py-3 border-b border-border/20 flex flex-wrap gap-2 items-center">
           <button
             onClick={insertTimestamp}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-card border border-border/50 hover:border-primary/50 text-[10px] font-black uppercase tracking-widest text-primary transition-all shadow-sm"
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-card border border-border/50 hover:border-primary/50 text-[10px] font-black uppercase tracking-wider text-primary transition-all shadow-sm shrink-0"
             title="Insert Media Benchmark"
           >
-            <Clock className="w-4 h-4" />
+            <Clock className="w-3.5 h-3.5" />
             <span>{formatTime(currentTime)}</span>
           </button>
 
-          <button
-            onClick={() => setHistoryOpen((o) => !o)}
-            className={cn(
-              'flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm bg-card',
-              historyOpen
-                ? 'border-primary/50 text-primary'
-                : 'text-muted-foreground hover:border-primary/50'
+          <div className="relative shrink-0" ref={historyRef}>
+            <button
+              onClick={() => setHistoryOpen((o) => !o)}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-border/50 text-[10px] font-black uppercase tracking-wider transition-all shadow-sm bg-card',
+                historyOpen
+                  ? 'border-primary/50 text-primary'
+                  : 'text-muted-foreground hover:border-primary/50 hover:text-foreground'
+              )}
+              title="Jump to transcript / OCR / snapshot entries"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>History</span>
+            </button>
+            {historyOpen && (
+              <div className="absolute top-full left-0 mt-2 w-72 max-w-[calc(100vw-2rem)] max-h-72 overflow-y-auto custom-scrollbar bg-popover border border-border rounded-2xl shadow-2xl z-50 p-2 space-y-1 animate-in fade-in zoom-in-95">
+                {historyEntries.length === 0 && (
+                  <p className="text-[10px] text-muted-foreground px-2 py-1">
+                    No timestamped records in this note yet.
+                  </p>
+                )}
+                {historyEntries.map((e) => (
+                  <button
+                    key={e.time}
+                    onClick={() => {
+                      seekTo(e.time)
+                      setHistoryOpen(false)
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-muted transition-colors"
+                    title={`Jump to ${formatTime(e.time)}`}
+                  >
+                    <span className="font-mono text-[10px] font-black text-primary">
+                      [{formatTime(e.time)}]
+                    </span>
+                    <span className="ml-2 text-[10px] text-muted-foreground">{e.label}</span>
+                  </button>
+                ))}
+              </div>
             )}
-            title="Jump to transcript / OCR / snapshot entries"
-          >
-            <History className="w-4 h-4" />
-            <span>History</span>
-          </button>
+          </div>
 
           <button
             onClick={handleTranscribe}
             disabled={asrLoading}
             className={cn(
-              'flex items-center gap-2 px-3 py-2.5 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest transition-all shadow-sm',
+              'flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-border/50 text-[10px] font-black uppercase tracking-wider transition-all shadow-sm shrink-0',
               asrLoading
                 ? 'bg-muted cursor-wait opacity-50'
-                : 'bg-card hover:border-purple-500/50 text-purple-500 hover:bg-purple-500/10'
+                : 'bg-card hover:border-primary/50 text-primary hover:bg-primary/10'
             )}
             title="Generate AI Captions"
           >
             {asrLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-3.5 h-3.5" />
             )}
             <span>{asrLoading ? 'Processing...' : 'Transcribe'}</span>
           </button>
 
-          <div className="h-6 w-px bg-border/30" />
-
-          <div className="flex bg-muted/80 rounded-2xl p-1 border border-border/30 shadow-inner">
+          <div className="flex bg-muted/80 rounded-xl p-0.5 border border-border/30 shadow-inner shrink-0">
             <button
               onClick={() => {
                 setSnapshotMode('full')
                 setSelection(null)
               }}
               className={cn(
-                'p-2 rounded-xl transition-all',
+                'p-1.5 rounded-lg transition-all',
                 snapshotMode === 'full'
                   ? 'bg-card shadow-sm text-primary'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               title="Full Frame Snapshot"
             >
-              <Maximize className="w-4 h-4" />
+              <Maximize className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setSnapshotMode('area')}
               className={cn(
-                'p-2 rounded-xl transition-all',
+                'p-1.5 rounded-lg transition-all',
                 snapshotMode === 'area'
                   ? 'bg-card shadow-sm text-primary'
                   : 'text-muted-foreground hover:text-foreground'
               )}
               title="Precision Area Capture"
             >
-              <Crop className="w-4 h-4" />
+              <Crop className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <button
             onClick={takeScreenshot}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-wider transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95 shrink-0"
             title="Capture Evidence"
           >
-            <ImageIcon className="w-4 h-4" />
+            <ImageIcon className="w-3.5 h-3.5" />
             <span>{snapshotMode === 'area' ? 'Precision' : 'Snapshot'}</span>
           </button>
         </div>

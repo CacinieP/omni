@@ -494,23 +494,25 @@ function Lens(): React.JSX.Element {
 
       {/* Countdown Overlay */}
       {countdown !== null && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/20 backdrop-blur-sm pointer-events-auto">
-          <div className="text-[12rem] font-black text-primary animate-ping-once drop-shadow-2xl">
-            {countdown > 0 ? countdown : 'GO!'}
+        <div className="fixed inset-0 z-[200] flex items-center justify-center pointer-events-auto">
+          <div className="w-40 h-40 rounded-full bg-card/90 border border-primary/40 shadow-[0_24px_64px_rgba(0,0,0,0.55)] flex items-center justify-center">
+            <div className="text-7xl font-black text-primary animate-ping-once drop-shadow-2xl">
+              {countdown > 0 ? countdown : 'GO!'}
+            </div>
           </div>
         </div>
       )}
 
       {/* Confirmation Overlay */}
       {showConfirm && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-md p-6 pointer-events-auto">
-          <div className="w-full max-w-sm bg-card border border-border/50 rounded-[2.5rem] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] p-8 animate-in zoom-in-95">
-            <div className="flex flex-col items-center text-center space-y-6">
-              <div className="w-16 h-16 rounded-3xl bg-primary/20 flex items-center justify-center text-primary shadow-lg shadow-primary/10">
-                <Video className="w-8 h-8" />
+        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 overflow-y-auto pointer-events-auto">
+          <div className="w-full max-w-sm bg-card border border-border/60 rounded-[2rem] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.65)] p-6 animate-in zoom-in-95">
+            <div className="flex flex-col items-center text-center space-y-4">
+              <div className="w-14 h-14 rounded-2xl bg-primary/20 flex items-center justify-center text-primary shadow-lg shadow-primary/10">
+                <Video className="w-7 h-7" />
               </div>
               <div>
-                <h3 className="text-xl font-black uppercase tracking-widest mb-2">
+                <h3 className="text-lg font-black uppercase tracking-widest mb-1.5">
                   Ready to Record?
                 </h3>
                 <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">
@@ -523,16 +525,16 @@ function Lens(): React.JSX.Element {
                   </p>
                 )}
               </div>
-              <div className="flex w-full gap-4 pt-4">
+              <div className="flex w-full gap-3 pt-2">
                 <button
                   onClick={() => setShowConfirm(false)}
-                  className="flex-1 py-4 text-xs font-black uppercase tracking-widest text-muted-foreground hover:text-foreground transition-all no-drag"
+                  className="flex-1 py-3 text-xs font-black uppercase tracking-widest text-muted-foreground hover:text-foreground transition-all no-drag"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={confirmCapture}
-                  className="flex-1 py-4 bg-primary text-primary-foreground text-xs font-black uppercase tracking-widest rounded-2xl shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 transition-all no-drag"
+                  className="flex-1 py-3 bg-primary text-primary-foreground text-xs font-black uppercase tracking-widest rounded-2xl shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 transition-all no-drag"
                 >
                   Confirm
                 </button>
@@ -544,7 +546,7 @@ function Lens(): React.JSX.Element {
 
       {/* App Source Selector (Centered) */}
       {captureMode === 'app' && !recording && !showConfirm && countdown === null && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background/90 backdrop-blur-xl border border-border rounded-xl p-4 shadow-2xl max-h-96 overflow-y-auto no-drag w-96 custom-scrollbar z-40 animate-in fade-in zoom-in-95 pointer-events-auto">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background/95 backdrop-blur-xl border border-border rounded-xl p-4 shadow-2xl max-h-[calc(100vh-32px)] overflow-y-auto no-drag w-96 max-w-[calc(100vw-32px)] custom-scrollbar z-40 animate-in fade-in zoom-in-95 pointer-events-auto">
           <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-2 sticky top-0 bg-background/90 p-2 z-10 flex justify-between items-center">
             <span>Select Window</span>
             <button
@@ -594,11 +596,13 @@ function Lens(): React.JSX.Element {
             onMouseMove={(e) => {
               if (selectionRef.current && e.buttons === 1) {
                 const current = selectionRef.current
-                setSelection({
+                const next = {
                   ...current,
                   width: e.clientX - current.x,
                   height: e.clientY - current.y
-                })
+                }
+                selectionRef.current = next
+                setSelection(next)
               }
             }}
             onMouseUp={() => {
@@ -657,11 +661,11 @@ function Lens(): React.JSX.Element {
           if (!overlayInteractive) window.api.lensSetIgnoreMouseEvents(true)
         }}
         className={cn(
-          'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl transition-all cursor-move ring-1 ring-border/20 pointer-events-auto',
+          'fixed z-[60] flex items-center p-2 bg-background/90 backdrop-blur-2xl border border-border/50 rounded-2xl shadow-2xl cursor-move ring-1 ring-border/20 pointer-events-auto',
           compact ? 'gap-2' : 'gap-4',
           isDragging
             ? 'shadow-none opacity-90 scale-[1.01]'
-            : 'hover:shadow-primary/10 hover:ring-primary/30',
+            : 'transition-[opacity,box-shadow,transform] hover:shadow-primary/10 hover:ring-primary/30',
           (showConfirm || countdown !== null || isSelecting) && 'opacity-0 pointer-events-none'
         )}
         style={{ left: position.x, top: position.y }}
