@@ -166,6 +166,13 @@ const api = {
   windowToggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
   windowToggleTopmost: () => ipcRenderer.invoke('window:toggle-topmost'),
   windowIsTopmost: () => ipcRenderer.invoke('window:is-topmost'),
+  onSplashExit: (cb: () => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('splash:exit', listener)
+    return () => {
+      ipcRenderer.removeListener('splash:exit', listener)
+    }
+  },
   clipUrl: (url: string) => ipcRenderer.invoke('media:clip-url', url) as Promise<ClipResult>,
   tagsGet: () => ipcRenderer.invoke('tags:get') as Promise<Record<string, string[]>>,
   addTag: (path: string, tag: string) =>
