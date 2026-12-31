@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   X,
+  Search,
   CaseSensitive,
   WholeWord,
   Regex,
@@ -175,12 +176,12 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
   }
 
   return (
-    <div className="absolute top-16 right-8 bg-zinc-900 border border-zinc-700 shadow-2xl rounded-lg p-3 w-[340px] z-50 animate-in fade-in slide-in-from-top-2">
+    <div className="absolute top-4 right-4 bg-popover text-popover-foreground border border-border shadow-2xl rounded-2xl p-3 w-[340px] max-w-[calc(100%-2rem)] z-50 animate-in fade-in slide-in-from-top-2">
       {/* Find Row */}
       <div className="flex items-center gap-2 mb-2 relative">
-        <ArrowDown className="w-4 h-4 text-zinc-500 absolute left-2 top-2.5 pointer-events-none" />
+        <Search className="w-4 h-4 text-muted-foreground absolute left-2.5 top-2 pointer-events-none" />
         <input
-          className="w-full bg-zinc-800 border border-zinc-700 rounded h-8 pl-8 pr-24 text-sm focus:outline-none focus:border-purple-500 transition-colors"
+          className="w-full bg-input text-foreground border border-border rounded-lg h-8 pl-8 pr-24 text-sm placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary transition-colors"
           placeholder="Find"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
@@ -202,8 +203,8 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
           <button
             onClick={() => setCaseSensitive(!caseSensitive)}
             className={cn(
-              'p-1 rounded hover:bg-zinc-700',
-              caseSensitive ? 'text-purple-400 bg-zinc-800' : 'text-zinc-500'
+              'p-1 rounded hover:bg-muted transition-colors',
+              caseSensitive ? 'text-primary bg-primary/15' : 'text-muted-foreground'
             )}
             title="Match Case"
           >
@@ -212,8 +213,8 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
           <button
             onClick={() => setWholeWord(!wholeWord)}
             className={cn(
-              'p-1 rounded hover:bg-zinc-700',
-              wholeWord ? 'text-purple-400 bg-zinc-800' : 'text-zinc-500'
+              'p-1 rounded hover:bg-muted transition-colors',
+              wholeWord ? 'text-primary bg-primary/15' : 'text-muted-foreground'
             )}
             title="Match Whole Word"
           >
@@ -222,8 +223,8 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
           <button
             onClick={() => setIsRegex(!isRegex)}
             className={cn(
-              'p-1 rounded hover:bg-zinc-700',
-              isRegex ? 'text-purple-400 bg-zinc-800' : 'text-zinc-500'
+              'p-1 rounded hover:bg-muted transition-colors',
+              isRegex ? 'text-primary bg-primary/15' : 'text-muted-foreground'
             )}
             title="Use Regular Expression"
           >
@@ -235,40 +236,47 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
       {/* Replace Row */}
       <div className="flex items-center gap-2 mb-3">
         <div className="relative w-full">
-          <Replace className="w-4 h-4 text-zinc-500 absolute left-2 top-2.5 pointer-events-none" />
+          <Replace className="w-4 h-4 text-muted-foreground absolute left-2.5 top-2 pointer-events-none" />
           <input
-            className="w-full bg-zinc-800 border border-zinc-700 rounded h-8 pl-8 pr-20 text-sm focus:outline-none focus:border-purple-500 transition-colors"
+            className="w-full bg-input text-foreground border border-border rounded-lg h-8 pl-8 pr-20 text-sm placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary transition-colors"
             placeholder="Replace"
             value={replaceTerm}
             onChange={(e) => setReplaceTerm(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') replace()
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                onClose()
+              } else if (e.key === 'Enter') {
+                replace()
+              }
             }}
           />
           <div className="absolute right-1 top-1 flex gap-1">
             <button
               onClick={replace}
-              className="p-1 rounded hover:bg-zinc-700 text-zinc-400"
+              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               title="Replace"
             >
-              <ArrowDown className="w-3 h-3" />
+              <Replace className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={replaceAll}
-              className="p-1 rounded hover:bg-zinc-700 text-zinc-400"
+              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               title="Replace All"
             >
-              <ReplaceAll className="w-3 h-3" />
+              <ReplaceAll className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </div>
 
       {/* Footer / Status */}
-      <div className="flex justify-between items-center text-xs text-zinc-500">
+      <div className="flex justify-between items-center text-xs text-muted-foreground">
         <div className="flex items-center gap-2">
           <span
-            className={regexWarning ? 'text-red-400' : results.length > 0 ? 'text-zinc-300' : ''}
+            className={
+              regexWarning ? 'text-destructive' : results.length > 0 ? 'text-foreground' : ''
+            }
           >
             {regexWarning
               ? regexWarning
@@ -278,23 +286,29 @@ export function FindReplace({ editor, source, onClose }: FindReplaceProps) {
           </span>
         </div>
 
-        <div className="flex gap-1">
+        <div className="flex items-center gap-1">
           <button
             onClick={prev}
-            className="p-1 hover:bg-zinc-800 rounded"
+            className="p-1 hover:bg-muted hover:text-foreground rounded disabled:opacity-40 transition-colors"
             disabled={results.length === 0}
+            title="Previous Match"
           >
             <ArrowUp className="w-4 h-4" />
           </button>
           <button
             onClick={next}
-            className="p-1 hover:bg-zinc-800 rounded"
+            className="p-1 hover:bg-muted hover:text-foreground rounded disabled:opacity-40 transition-colors"
             disabled={results.length === 0}
+            title="Next Match"
           >
             <ArrowDown className="w-4 h-4" />
           </button>
-          <div className="w-[1px] h-4 bg-zinc-700 mx-1"></div>
-          <button onClick={onClose} className="p-1 hover:bg-zinc-800 rounded">
+          <div className="w-px h-4 bg-border mx-1" />
+          <button
+            onClick={onClose}
+            className="p-1 hover:bg-muted hover:text-foreground rounded transition-colors"
+            title="Close Find & Replace"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>

@@ -31,7 +31,8 @@ import {
   openWorkspaceAsset,
   type WorkspaceAsset
 } from '../lib/workspaceAssets'
-import { ReactReader } from 'react-reader'
+import { ReactReader, ReactReaderStyle, type IReactReaderStyle } from 'react-reader'
+import type { Rendition } from 'epubjs'
 import { cn } from '../lib/utils'
 import { applyThemeClass, readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 import WindowControls from './WindowControls'
@@ -64,6 +65,55 @@ function Vault(): React.JSX.Element {
   // The fullscreen player's own <video>; document.querySelector('video') used
   // to hit the first grid thumbnail instead, so speed buttons did nothing.
   const playerVideoRef = useRef<HTMLVideoElement>(null)
+  const renditionRef = useRef<Rendition | null>(null)
+
+  const readerStyles: IReactReaderStyle = isDarkMode
+    ? {
+        ...ReactReaderStyle,
+        readerArea: {
+          ...ReactReaderStyle.readerArea,
+          backgroundColor: '#2c2c2c',
+          color: '#ededed'
+        },
+        titleArea: {
+          ...ReactReaderStyle.titleArea,
+          color: '#a3a3a3'
+        },
+        arrow: {
+          ...ReactReaderStyle.arrow,
+          color: '#a3a3a3'
+        },
+        arrowHover: {
+          ...ReactReaderStyle.arrowHover,
+          color: '#b08968'
+        },
+        tocArea: {
+          ...ReactReaderStyle.tocArea,
+          background: '#1f1f1f',
+          color: '#ededed'
+        },
+        tocButtonExpanded: {
+          ...ReactReaderStyle.tocButtonExpanded,
+          background: '#2c2c2c'
+        },
+        tocButtonBar: {
+          ...ReactReaderStyle.tocButtonBar,
+          background: '#ededed'
+        }
+      }
+    : ReactReaderStyle
+
+  useEffect(() => {
+    const rendition = renditionRef.current
+    if (!rendition) return
+    if (isDarkMode) {
+      rendition.themes.override('color', '#ededed')
+      rendition.themes.override('background', '#2c2c2c')
+    } else {
+      rendition.themes.override('color', '#121212')
+      rendition.themes.override('background', '#fafafa')
+    }
+  }, [isDarkMode])
 
   const openMedia = (path: string) => {
     setFailedFile(null)
@@ -398,14 +448,18 @@ function Vault(): React.JSX.Element {
           </div>
 
           <div className="flex items-center gap-3 no-drag">
-            <button
-              onClick={() => setViewMode(viewMode === 'list' ? 'cover' : 'list')}
-              className="px-4 py-2 rounded-xl bg-muted/50 hover:bg-primary hover:text-white transition-all text-[10px] font-black uppercase tracking-widest border border-border/30"
-            >
-              {viewMode === 'list' ? 'Switch to Grid' : 'Switch to List'}
-            </button>
+            {section === 'bookshelf' && (
+              <>
+                <button
+                  onClick={() => setViewMode(viewMode === 'list' ? 'cover' : 'list')}
+                  className="px-4 py-2 rounded-xl bg-muted/50 hover:bg-primary hover:text-white transition-all text-[10px] font-black uppercase tracking-widest border border-border/30"
+                >
+                  {viewMode === 'list' ? 'Switch to Grid' : 'Switch to List'}
+                </button>
 
-            <div className="w-px h-6 bg-border/20 mx-2" />
+                <div className="w-px h-6 bg-border/20 mx-2" />
+              </>
+            )}
 
             <div className="flex items-center gap-1.5">
               <button
@@ -739,7 +793,7 @@ function Vault(): React.JSX.Element {
                 filteredItems.map((media) => (
                   <div
                     key={media.path}
-                    className="group relative aspect-square bg-black rounded-xl overflow-hidden cursor-pointer border border-border/20 hover:border-primary/50 transition-all"
+                    className="group relative aspect-[16/10] bg-matte-black rounded-xl overflow-hidden cursor-pointer border border-border/20 hover:border-primary/50 transition-all"
                     onClick={() => {
                       if (editingItem !== media.path) openMedia(media.path)
                     }}
@@ -748,12 +802,12 @@ function Vault(): React.JSX.Element {
                       <video
                         src={assetUrl(media.path)}
                         preload="metadata"
-                        className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
+                        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
                       />
                     ) : (
                       <img
                         src={assetUrl(media.path)}
-                        className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity"
+                        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
                       />
                     )}
                     <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent">
@@ -856,17 +910,40 @@ function Vault(): React.JSX.Element {
 
                     {showTagInput === media.path && (
                       <div
-                        className="absolute inset-x-2 bottom-12 bg-card border border-border rounded-xl p-2 shadow-xl z-20"
+                        className="absolute inset-x-2 bottom-2 bg-card border border-border rounded-xl p-2 shadow-xl z-20 animate-in zoom-in-95"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <input
-                          className="w-full bg-input text-xs p-1 rounded mb-2 border-none outline-none"
-                          placeholder="Tag..."
+                          className="w-full bg-input text-foreground text-xs p-1.5 rounded mb-2 border border-border/50 outline-none focus:border-primary"
+                          placeholder="New Tag..."
                           value={newTag}
                           onChange={(e) => setNewTag(e.target.value)}
-                          onKeyDown={(e) => e.key === 'Enter' && handleAddTag(media.path)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleAddTag(media.path)
+                            if (e.key === 'Escape') {
+                              setShowTagInput(null)
+                              setNewTag('')
+                            }
+                          }}
                           autoFocus
                         />
+                        <div className="flex justify-end gap-1">
+                          <button
+                            onClick={() => {
+                              setShowTagInput(null)
+                              setNewTag('')
+                            }}
+                            className="text-[10px] px-2 py-1 bg-muted text-muted-foreground rounded hover:text-foreground"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={() => handleAddTag(media.path)}
+                            className="text-[10px] px-2 py-1 bg-primary text-primary-foreground rounded"
+                          >
+                            Add
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -988,7 +1065,16 @@ function Vault(): React.JSX.Element {
             <ReactReader
               key={readingBook}
               url={assetUrl(readingBook)}
+              readerStyles={readerStyles}
               getRendition={(rendition) => {
+                renditionRef.current = rendition
+                if (isDarkMode) {
+                  rendition.themes.override('color', '#ededed')
+                  rendition.themes.override('background', '#2c2c2c')
+                } else {
+                  rendition.themes.override('color', '#121212')
+                  rendition.themes.override('background', '#fafafa')
+                }
                 rendition.on('selected', async (cfiRange) => {
                   try {
                     const range = await rendition.book.getRange(cfiRange)

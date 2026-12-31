@@ -144,8 +144,11 @@ function createSplashWindow(): BrowserWindow {
     show: false,
     frame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
     alwaysOnTop: true,
     resizable: false,
+    movable: false,
     skipTaskbar: true,
     ...(process.platform === 'linux' || process.platform === 'win32' ? { icon } : {}),
     webPreferences: {
@@ -156,11 +159,10 @@ function createSplashWindow(): BrowserWindow {
   })
 
   win.loadURL(rendererUrl('/splash'))
-  win.on('ready-to-show', () => win.show())
   return win
 }
 
-function createFlowWindow(): BrowserWindow {
+function createFlowWindow(showOnReady = true): BrowserWindow {
   const win = new BrowserWindow({
     width: 750,
     height: 600,
@@ -182,7 +184,9 @@ function createFlowWindow(): BrowserWindow {
     }
   })
 
-  win.on('ready-to-show', () => win.show())
+  if (showOnReady) {
+    win.once('ready-to-show', () => win.show())
+  }
   win.loadURL(rendererUrl())
   return win
 }
@@ -408,9 +412,10 @@ app.whenReady().then(async () => {
   }
 
   // Dev builds run from the stock Electron bundle, so the Dock would show the
-  // default atom logo; mirror the packaged-app artwork at runtime. (A packaged
-  // app already gets it from build/icon.icns, so this only matters in dev.)
-  if (process.platform === 'darwin' && app.dock) {
+  // default atom logo; mirror the app artwork at runtime only in dev. Packaged
+  // macOS builds use the native Assets.car / icon.icns bundle icon and must not
+  // be overwritten with a raw PNG at startup.
+  if (is.dev && process.platform === 'darwin' && app.dock) {
     app.dock.setIcon(nativeImage.createFromPath(icon))
   }
 
@@ -1394,14 +1399,70 @@ app.whenReady().then(async () => {
 
   // --- Window Management ---
 
-  // Init
-  // Init
+  // Show Splash immediately once painted while pre-loading Flow in parallel so
+  // the entrance animation finishes cleanly and hands off without a blank gap.
   const splash = createSplashWindow()
+  flowWindow = createFlowWindow(false)
 
-  setTimeout(() => {
-    if (splash && !splash.isDestroyed()) splash.close()
-    toggleFlowWindow()
-  }, 800)
+  let splashMinElapsed = false
+  let flowReady = false
+  let handoffStarted = false
+  let splashHoldTimer: NodeJS.Timeout | null = null
+
+  const completeHandoff = (): void => {
+    if (handoffStarted) return
+    handoffStarted = true
+    if (splashHoldTimer) {
+      clearTimeout(splashHoldTimer)
+      splashHoldTimer = null
+    }
+    clearTimeout(handoffSafetyTimer)
+
+    if (flowWindow && !flowWindow.isDestroyed()) {
+      flowWindow.show()
+      flowWindow.focus()
+    } else {
+      flowWindow = createFlowWindow(true)
+    }
+
+    if (!splash.isDestroyed()) {
+      try {
+        splash.webContents.send('splash:exit')
+      } catch {
+        splash.close()
+        return
+      }
+      setTimeout(() => {
+        if (!splash.isDestroyed()) splash.close()
+      }, 240)
+    }
+  }
+
+  const maybeHandoff = (): void => {
+    if (splashMinElapsed && flowReady) completeHandoff()
+  }
+
+  const handoffSafetyTimer = setTimeout(() => {
+    completeHandoff()
+  }, 2600)
+
+  splash.once('ready-to-show', () => {
+    if (handoffStarted || splash.isDestroyed()) return
+    splash.show()
+    splashHoldTimer = setTimeout(() => {
+      splashMinElapsed = true
+      maybeHandoff()
+    }, 750)
+  })
+
+  splash.once('closed', () => {
+    if (!handoffStarted) completeHandoff()
+  })
+
+  flowWindow.once('ready-to-show', () => {
+    flowReady = true
+    maybeHandoff()
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) flowWindow = createFlowWindow()

@@ -3,6 +3,11 @@ import './assets/main.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { applyThemeClass, readStoredThemeIsDark } from './lib/theme'
+
+// Apply persisted theme synchronously before React mounts so every window
+// (including Splash) paints in the right palette without a light-to-dark flash.
+applyThemeClass(readStoredThemeIsDark())
 
 // Manual window dragging. -webkit-app-region hit-testing is unreliable in this
 // app (composited layers swallow it even on opaque windows), so .drag surfaces

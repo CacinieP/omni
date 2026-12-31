@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback } from 'react'
+import { useEffect, useMemo, useCallback, useState } from 'react'
 import {
   ReactFlow,
   Background,
@@ -12,6 +12,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import TextNode from './TextNode'
 import { addChildHeading, parseMarkdownToMap, renameHeading } from '../lib/markdown-map'
+import { readStoredThemeIsDark, subscribeThemeSync } from '../lib/theme'
 
 interface MindMapProps {
   markdown: string
@@ -22,6 +23,9 @@ interface MindMapProps {
 function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<any>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<any>([])
+  const [isDark, setIsDark] = useState(readStoredThemeIsDark)
+
+  useEffect(() => subscribeThemeSync(setIsDark), [])
 
   const nodeTypes = useMemo(() => ({ text: TextNode }), [])
 
@@ -70,7 +74,8 @@ function MindMapInner({ markdown, onMarkdownChange }: MindMapProps): React.JSX.E
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         fitView
-        className="bg-background"
+        className={isDark ? 'bg-background dark' : 'bg-background'}
+        style={{ colorScheme: isDark ? 'dark' : 'light' }}
         minZoom={0.1}
       >
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />

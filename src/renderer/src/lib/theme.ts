@@ -13,6 +13,7 @@ export function readStoredThemeIsDark(): boolean {
 
 export function applyThemeClass(isDark: boolean): void {
   document.documentElement.classList.toggle('dark', isDark)
+  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light'
 }
 
 export function subscribeThemeSync(onThemeChange?: (isDark: boolean) => void): () => void {

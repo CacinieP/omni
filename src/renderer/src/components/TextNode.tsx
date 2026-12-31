@@ -32,19 +32,19 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
 
   return (
     <div
-      className="relative shadow-md rounded-md bg-card border-2 border-border min-w-[100px] text-foreground group hover:border-purple-400 transition-colors z-10"
+      className="relative shadow-md rounded-xl bg-card border-2 border-border min-w-[100px] text-foreground group hover:border-primary transition-colors z-10"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
       <Handle
         type="target"
         position={Position.Top}
-        className="bg-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity"
+        className="bg-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
       />
 
       {/* Preview Popover */}
       {isHovered && data.preview && (
-        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-64 bg-zinc-800 text-zinc-200 text-xs p-2 rounded shadow-xl z-50 pointer-events-none text-left">
+        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-64 bg-popover text-popover-foreground border border-border text-xs p-2.5 rounded-xl shadow-xl z-50 pointer-events-none text-left">
           <div className="line-clamp-6 whitespace-pre-wrap">{data.preview}</div>
         </div>
       )}
@@ -79,7 +79,7 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
       {/* Add Child Button */}
       {data.onAddChild && isHovered && !isEditing && (
         <button
-          className="absolute -right-3 top-1/2 -translate-y-1/2 bg-blue-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:scale-110 z-50 pointer-events-auto"
+          className="absolute -right-3 top-1/2 -translate-y-1/2 bg-primary text-primary-foreground rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity shadow-sm hover:scale-110 z-50 pointer-events-auto"
           onClick={(e) => {
             e.stopPropagation()
             data.onAddChild?.(id)
@@ -93,7 +93,7 @@ function TextNode({ id, data }: { id: string; data: TextNodeData }) {
       <Handle
         type="source"
         position={Position.Bottom}
-        className="bg-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity"
+        className="bg-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
       />
     </div>
   )
